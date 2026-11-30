@@ -1,18 +1,26 @@
+import asyncio
 import json
 import os
 import unittest
 from datetime import date, datetime, time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, unquote
 
+from scrapy import signals
 from scrapy.exceptions import CloseSpider, DropItem
 from scrapy.http import HtmlResponse, Request, TextResponse, XmlResponse
 from scrapy.settings import Settings
 from scrapy.spiderloader import SpiderLoader
 
-from scraping.spiders import SanitizeHTMLPipeline, SpiderDefaultsPipeline
+from scraping.models import ScrapeRun
+from scraping.spiders import (
+    EventSpider,
+    SanitizeHTMLPipeline,
+    SpiderDefaultsPipeline,
+    scrape_metrics,
+)
 from scraping.spiders.ics import str_or_none
 from scraping.spiders.ics.hafenkaeserei import HafenkaesereiSpider
 from scraping.spiders.ics.peng_impro import PengImproSpider
@@ -84,6 +92,14 @@ def fixture(name):
     return (FIXTURES / name).read_bytes()
 
 
+async def collect_async(async_iterable):
+    return [item async for item in async_iterable]
+
+
+class StatusRecordingSpider(EventSpider):
+    name = "dummy"
+
+
 def xml_response(name, url="http://example.test/feed.xml"):
     return XmlResponse(url, body=fixture(name))
 
@@ -116,6 +132,148 @@ class SpiderDiscoveryTests(unittest.TestCase):
             },
         )
         self.assertEqual(len(names), len(set(names)))
+
+
+class EventSpiderTests(unittest.TestCase):
+    def test_start_yields_start_requests(self):
+        class DummySpider(EventSpider):
+            name = "dummy"
+
+            def start_requests(self):
+                yield Request("http://example.test/start")
+
+        requests = asyncio.run(collect_async(DummySpider().start()))
+        self.assertEqual(
+            [request.url for request in requests],
+            ["http://example.test/start"],
+        )
+
+    def test_all_spiders_yield_start_requests(self):
+        loader = SpiderLoader(
+            Settings({"SPIDER_MODULES": ["scraping.spiders"]})
+        )
+        credentials = {
+            "MUENSTERLAND_API_TOKEN": "token",
+            "DATENPORTAL_USER": "user",
+            "DATENPORTAL_PASSWORD": "password",
+        }
+        with patch.dict(os.environ, credentials):
+            for name in loader.list():
+                with self.subTest(spider=name):
+                    spider = loader.load(name)()
+                    requests = asyncio.run(collect_async(spider.start()))
+                    self.assertTrue(requests)
+                    self.assertTrue(
+                        all(
+                            isinstance(request, Request)
+                            for request in requests
+                        )
+                    )
+
+
+class ScrapeMetricsTests(unittest.TestCase):
+    def test_counts_items_requests_redirects_and_errors(self):
+        stats = {
+            "item_scraped_count": 4,
+            "downloader/request_count": 6,
+            "downloader/response_count": 6,
+            "downloader/response_status_count/200": 2,
+            "downloader/response_status_count/301": 1,
+            "downloader/response_status_count/302": 1,
+            "downloader/response_status_count/404": 1,
+            "downloader/response_status_count/500": 1,
+            "spider_exceptions/count": 1,
+        }
+
+        self.assertEqual(
+            scrape_metrics(stats),
+            {
+                "items_scraped": 4,
+                "request_count": 6,
+                "response_count": 6,
+                "redirect_count": 2,
+                "http_error_count": 2,
+                "spider_error_count": 1,
+            },
+        )
+
+
+class ScrapeRunRecordingTests(unittest.TestCase):
+    def test_from_crawler_connects_status_signals(self):
+        class DummySpider(EventSpider):
+            name = "dummy"
+
+        crawler = MagicMock()
+        spider = DummySpider()
+
+        with patch("scrapy.Spider.from_crawler", return_value=spider):
+            result = DummySpider.from_crawler(crawler)
+
+        self.assertIs(result, spider)
+        self.assertEqual(
+            [call.args[1] for call in crawler.signals.connect.call_args_list],
+            [signals.spider_opened, signals.spider_closed],
+        )
+
+    def test_start_records_running_run(self):
+        spider = StatusRecordingSpider()
+        spider.name = "k3"
+        run = ScrapeRun(scraper="k3")
+
+        with patch.object(
+            ScrapeRun.objects, "create", return_value=run
+        ) as create:
+            spider._record_run_started(spider)
+
+        create.assert_called_once_with(
+            scraper="k3",
+            status=ScrapeRun.Status.RUNNING,
+        )
+        self.assertIs(spider.scrape_run, run)
+
+    def test_finish_records_success_metrics(self):
+        stats = MagicMock()
+        stats.get_stats.return_value = {
+            "item_scraped_count": 4,
+            "downloader/request_count": 6,
+            "downloader/response_count": 6,
+            "downloader/response_status_count/302": 2,
+            "downloader/response_status_count/404": 1,
+        }
+        run = ScrapeRun(scraper="k3")
+        run.save = MagicMock()
+        spider = StatusRecordingSpider()
+        spider.scrape_run = run
+        spider.crawler = SimpleNamespace(stats=stats)
+
+        spider._record_run_finished(spider, "finished")
+
+        self.assertEqual(run.status, ScrapeRun.Status.SUCCESS)
+        self.assertEqual(run.finish_reason, "finished")
+        self.assertEqual(run.items_scraped, 4)
+        self.assertEqual(run.redirect_count, 2)
+        self.assertEqual(run.http_error_count, 1)
+        self.assertIsNotNone(run.finished_at)
+        run.save.assert_called_once_with()
+
+    def test_finish_records_errors(self):
+        stats = MagicMock()
+        stats.get_stats.return_value = {
+            "finish_reason_error": True,
+            "spider_exceptions/count": 1,
+        }
+        run = ScrapeRun(scraper="k3")
+        run.save = MagicMock()
+        spider = StatusRecordingSpider()
+        spider.scrape_run = run
+        spider.crawler = SimpleNamespace(stats=stats)
+
+        spider._record_run_finished(spider, "closespider_errorcount", "boom")
+
+        self.assertEqual(run.status, ScrapeRun.Status.FAILED)
+        self.assertEqual(run.finish_reason, "closespider_errorcount")
+        self.assertEqual(run.error_message, "boom")
+        run.save.assert_called_once_with()
 
 
 class PipelineTests(unittest.TestCase):

@@ -6,12 +6,44 @@ import bleach
 import scrapy
 from geopy import Point
 from django.db import transaction
+from django.utils import timezone
 from geopy.geocoders import Nominatim
+from scrapy import signals
 from scrapy.exceptions import DropItem
 
 from events.models import Event, EventSource, Location, Organizer
+from scraping.models import ScrapeRun
 
 logger = logging.getLogger(__name__)
+
+REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
+
+
+def _count_response_statuses(stats, statuses):
+    total = 0
+    for key, value in stats.items():
+        if not key.startswith("downloader/response_status_count/"):
+            continue
+        try:
+            status = int(key.rsplit("/", 1)[-1])
+        except ValueError:
+            continue
+        if status in statuses:
+            total += value
+    return total
+
+
+def scrape_metrics(stats):
+    return {
+        "items_scraped": stats.get("item_scraped_count", 0),
+        "request_count": stats.get("downloader/request_count", 0),
+        "response_count": stats.get("downloader/response_count", 0),
+        "redirect_count": _count_response_statuses(
+            stats, REDIRECT_STATUS_CODES
+        ),
+        "http_error_count": _count_response_statuses(stats, range(400, 600)),
+        "spider_error_count": stats.get("spider_exceptions/count", 0),
+    }
 
 
 class SpiderDefaultsPipeline:
@@ -122,6 +154,50 @@ class DatabaseExportPipeline:
 
 
 class EventSpider(scrapy.Spider):
+
+    scrape_run = None
+
+    @classmethod
+    def from_crawler(cls, crawler, *args, **kwargs):
+        spider = super().from_crawler(crawler, *args, **kwargs)
+        crawler.signals.connect(
+            spider._record_run_started, signals.spider_opened
+        )
+        crawler.signals.connect(
+            spider._record_run_finished, signals.spider_closed
+        )
+        return spider
+
+    def _record_run_started(self, spider):
+        self.scrape_run = ScrapeRun.objects.create(
+            scraper=spider.name,
+            status=ScrapeRun.Status.RUNNING,
+        )
+
+    def _record_run_finished(self, spider, reason, error=None, **kwargs):
+        if self.scrape_run is None:
+            return
+        stats = spider.crawler.stats.get_stats()
+        metrics = scrape_metrics(stats)
+        failed = (
+            bool(stats.get("finish_reason_error"))
+            or reason != "finished"
+            or metrics["spider_error_count"] > 0
+        )
+        self.scrape_run.status = (
+            ScrapeRun.Status.FAILED if failed else ScrapeRun.Status.SUCCESS
+        )
+        self.scrape_run.finished_at = timezone.now()
+        self.scrape_run.finish_reason = reason
+        if error and not self.scrape_run.error_message:
+            self.scrape_run.error_message = str(error)
+        for field, value in metrics.items():
+            setattr(self.scrape_run, field, value)
+        self.scrape_run.save()
+
+    async def start(self):
+        for request in self.start_requests():
+            yield request
 
     custom_settings = {
         "ITEM_PIPELINES": {
