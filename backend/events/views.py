@@ -15,6 +15,8 @@ from rest_framework.schemas import get_schema_view
 
 import mj
 
+from scraping.models import ScrapeRun
+
 from . import links
 from .models import Event, EventSource, Location, Organizer
 from .serializers import (
@@ -22,6 +24,7 @@ from .serializers import (
     EventSourceSerializer,
     LocationSerializer,
     OrganizerSerializer,
+    ScrapeRunSerializer,
 )
 
 schema_metadata = {
@@ -125,6 +128,23 @@ class OrganizersViewSet(viewsets.ReadOnlyModelViewSet):
 
     queryset = Organizer.objects.all()
     serializer_class = OrganizerSerializer
+
+
+class ScrapeRunsViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    Anfragen an die `/scrapes` Schnittstelle geben den letzten Lauf jedes
+    Scrapers zurück, inklusive Status, Laufzeit und Anzahl der verarbeiteten
+    Einträge, Anfragen, Weiterleitungen und Fehler.
+
+    Weitere Informationen zum Rückgabeschema und Parametern im
+    [Swagger UI](/docs/) oder [ReDoc](/redoc/).
+    """
+
+    queryset = ScrapeRun.objects.all()
+    serializer_class = ScrapeRunSerializer
+
+    def get_queryset(self):
+        return ScrapeRun.objects.latest_per_scraper()
 
 
 class MünsterUpdateView(routers.APIRootView):

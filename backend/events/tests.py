@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -5,9 +6,12 @@ from django.conf import settings
 from django.db import DatabaseError
 from django.middleware.csrf import CsrfViewMiddleware
 from django.test import RequestFactory, SimpleTestCase
+from rest_framework.test import APIRequestFactory
+
+from scraping.models import ScrapeRun
 
 from . import links
-from .views import pending_migrations
+from .views import ScrapeRunsViewSet, pending_migrations
 
 EVENT_URL = "https://www.muenster.de/veranstaltungen/?id=1&lang=de"
 
@@ -87,6 +91,46 @@ class OpenAPISchemaTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         event = response.json()["components"]["schemas"]["Event"]
         self.assertIn("externalLink", event["properties"])
+
+    def test_schema_contains_scrape_runs(self):
+        response = self.client.get("/openapi.json")
+        self.assertEqual(response.status_code, 200)
+        schema = response.json()
+        self.assertIn("/scrapes", schema["paths"])
+        scrape_run = schema["components"]["schemas"]["ScrapeRun"]
+        self.assertIn("durationSeconds", scrape_run["properties"])
+
+
+class ScrapeRunsApiTests(SimpleTestCase):
+    def test_lists_latest_scrape_runs(self):
+        started_at = datetime(2026, 11, 30, 13, 0, tzinfo=timezone.utc)
+        run = ScrapeRun(
+            scraper="k3",
+            status=ScrapeRun.Status.SUCCESS,
+            started_at=started_at,
+            finished_at=started_at + timedelta(seconds=5),
+            items_scraped=7,
+            request_count=3,
+            response_count=3,
+            redirect_count=2,
+            http_error_count=1,
+        )
+
+        with patch.object(
+            ScrapeRun.objects, "latest_per_scraper", return_value=[run]
+        ):
+            request = APIRequestFactory().get("/scrapes")
+            response = ScrapeRunsViewSet.as_view({"get": "list"})(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(len(response.data["results"]), 1)
+        run_data = response.data["results"][0]
+        self.assertEqual(run_data["scraper"], "k3")
+        self.assertEqual(run_data["status"], "success")
+        self.assertEqual(run_data["duration_seconds"], 5.0)
+        self.assertEqual(run_data["items_scraped"], 7)
+        self.assertEqual(run_data["redirect_count"], 2)
 
 
 class PendingMigrationTests(SimpleTestCase):

@@ -8,6 +8,7 @@ router.register(r"events", views.EventsViewSet)
 router.register(r"sources", views.EventSourcesViewSet)
 router.register(r"locations", views.LocationsViewSet)
 router.register(r"organizers", views.OrganizersViewSet)
+router.register(r"scrapes", views.ScrapeRunsViewSet)
 
 urlpatterns = [
     path("", include(router.urls)),
