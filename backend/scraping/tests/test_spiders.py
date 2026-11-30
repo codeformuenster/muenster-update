@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import unittest
@@ -12,7 +13,11 @@ from scrapy.http import HtmlResponse, Request, TextResponse, XmlResponse
 from scrapy.settings import Settings
 from scrapy.spiderloader import SpiderLoader
 
-from scraping.spiders import SanitizeHTMLPipeline, SpiderDefaultsPipeline
+from scraping.spiders import (
+    EventSpider,
+    SanitizeHTMLPipeline,
+    SpiderDefaultsPipeline,
+)
 from scraping.spiders.ics import str_or_none
 from scraping.spiders.ics.hafenkaeserei import HafenkaesereiSpider
 from scraping.spiders.ics.peng_impro import PengImproSpider
@@ -84,6 +89,10 @@ def fixture(name):
     return (FIXTURES / name).read_bytes()
 
 
+async def collect_async(async_iterable):
+    return [item async for item in async_iterable]
+
+
 def xml_response(name, url="http://example.test/feed.xml"):
     return XmlResponse(url, body=fixture(name))
 
@@ -116,6 +125,43 @@ class SpiderDiscoveryTests(unittest.TestCase):
             },
         )
         self.assertEqual(len(names), len(set(names)))
+
+
+class EventSpiderTests(unittest.TestCase):
+    def test_start_yields_start_requests(self):
+        class DummySpider(EventSpider):
+            name = "dummy"
+
+            def start_requests(self):
+                yield Request("http://example.test/start")
+
+        requests = asyncio.run(collect_async(DummySpider().start()))
+        self.assertEqual(
+            [request.url for request in requests],
+            ["http://example.test/start"],
+        )
+
+    def test_all_spiders_yield_start_requests(self):
+        loader = SpiderLoader(
+            Settings({"SPIDER_MODULES": ["scraping.spiders"]})
+        )
+        credentials = {
+            "MUENSTERLAND_API_TOKEN": "token",
+            "DATENPORTAL_USER": "user",
+            "DATENPORTAL_PASSWORD": "password",
+        }
+        with patch.dict(os.environ, credentials):
+            for name in loader.list():
+                with self.subTest(spider=name):
+                    spider = loader.load(name)()
+                    requests = asyncio.run(collect_async(spider.start()))
+                    self.assertTrue(requests)
+                    self.assertTrue(
+                        all(
+                            isinstance(request, Request)
+                            for request in requests
+                        )
+                    )
 
 
 class PipelineTests(unittest.TestCase):

@@ -123,6 +123,10 @@ class DatabaseExportPipeline:
 
 class EventSpider(scrapy.Spider):
 
+    async def start(self):
+        for request in self.start_requests():
+            yield request
+
     custom_settings = {
         "ITEM_PIPELINES": {
             "scraping.spiders.SpiderDefaultsPipeline": 100,
