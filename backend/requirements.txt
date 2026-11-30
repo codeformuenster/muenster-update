@@ -58,7 +58,7 @@ cssselect==1.6.0
     #   scrapy
 defusedxml==0.7.1
     # via scrapy
-django==5.2.19
+django==6.1.3
     # via
     #   mj (setup.py)
     #   django-cors-headers
@@ -66,7 +66,7 @@ django==5.2.19
     #   djangorestframework
 django-cors-headers==4.9.0
     # via mj (setup.py)
-django-filter==24.3
+django-filter==26.2
     # via mj (setup.py)
 djangorestframework==3.18.3
     # via mj (setup.py)
