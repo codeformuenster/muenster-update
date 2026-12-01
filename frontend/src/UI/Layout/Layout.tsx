@@ -22,8 +22,4 @@ const Layout: FC<ILayout> = ({ children, header }) => (
   </>
 );
 
-Layout.defaultProps = {
-  header: null,
-};
-
 export default Layout;

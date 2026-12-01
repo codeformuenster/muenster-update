@@ -1,6 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Switch } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { vi } from "vitest";
 import App from "./App";
 import { appDayRoute } from "../utils/routes";
@@ -12,11 +12,9 @@ vi.mock("../hooks/useGetEvents", () => ({
 const renderApp = (date: string) =>
   render(
     <MemoryRouter initialEntries={[`/${date}/`]}>
-      <Switch>
-        <Route path={appDayRoute}>
-          <App />
-        </Route>
-      </Switch>
+      <Routes>
+        <Route path={appDayRoute} element={<App />} />
+      </Routes>
     </MemoryRouter>,
   );
 

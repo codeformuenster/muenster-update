@@ -1,10 +1,11 @@
-import React from "react";
-import ReactDOM from "react-dom";
+import React, { FC } from "react";
+import { createRoot } from "react-dom/client";
 import {
   BrowserRouter as Router,
-  Switch,
+  Navigate,
   Route,
-  Redirect,
+  Routes,
+  useParams,
 } from "react-router-dom";
 import { RestfulProvider } from "restful-react";
 
@@ -16,34 +17,48 @@ import {
   appDayRoute,
   makeAppRouteLink,
   infoRootRoute,
+  isValidDateParam,
 } from "./utils/routes";
 import InfoPage from "./InfoPage/InfoPage.";
 import backendBasePath from "./utils/config";
 
 const fallbackLink = makeAppRouteLink(isoFormat(new Date()));
 
-ReactDOM.render(
+const ApiProvider = RestfulProvider as React.ComponentType<{
+  base: string;
+  children?: React.ReactNode;
+}>;
+
+const DayPage: FC = () => {
+  const { date } = useParams();
+
+  if (!isValidDateParam(date)) {
+    return <Navigate to={fallbackLink} replace />;
+  }
+
+  return <App />;
+};
+
+const rootElement = document.getElementById("root");
+if (!rootElement) {
+  throw new Error("Root element not found");
+}
+
+createRoot(rootElement).render(
   <React.StrictMode>
-    <RestfulProvider base={backendBasePath}>
+    <ApiProvider base={backendBasePath}>
       <Router>
         <ScrollToTop />
-        <Switch>
-          <Route exact path={appRootRoute}>
-            <Redirect to={fallbackLink} />
-          </Route>
-          <Route path={appDayRoute}>
-            <App />
-          </Route>
-          <Route path={infoRootRoute}>
-            <InfoPage />
-          </Route>
-          {/* Fallback */}
-          <Route>
-            <Redirect to={fallbackLink} />
-          </Route>
-        </Switch>
+        <Routes>
+          <Route
+            path={appRootRoute}
+            element={<Navigate to={fallbackLink} replace />}
+          />
+          <Route path={infoRootRoute} element={<InfoPage />} />
+          <Route path={appDayRoute} element={<DayPage />} />
+          <Route path="*" element={<Navigate to={fallbackLink} replace />} />
+        </Routes>
       </Router>
-    </RestfulProvider>
+    </ApiProvider>
   </React.StrictMode>,
-  document.getElementById("root"),
 );

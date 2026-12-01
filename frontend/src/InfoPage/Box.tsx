@@ -1,13 +1,13 @@
 import React, { FC, PropsWithChildren } from "react";
 import clsx from "clsx";
 import { Link } from "react-router-dom";
-import type { LocationDescriptor } from "history";
+import type { To } from "react-router-dom";
 import styles from "./LandingPage.module.scss";
 
 interface IBox extends PropsWithChildren<unknown> {
   title: string;
   linkText: string;
-  linkTo: LocationDescriptor;
+  linkTo: To;
   target?: string;
   disabled?: boolean;
   preview?: boolean;
@@ -18,8 +18,8 @@ const Box: FC<IBox> = ({
   children,
   linkText,
   linkTo,
-  disabled,
-  preview,
+  disabled = false,
+  preview = false,
   target,
 }) => {
   return (
@@ -46,12 +46,6 @@ const Box: FC<IBox> = ({
       </div>
     </div>
   );
-};
-
-Box.defaultProps = {
-  disabled: false,
-  preview: false,
-  target: undefined,
 };
 
 export default Box;

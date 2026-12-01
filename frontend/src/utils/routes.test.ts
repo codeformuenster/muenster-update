@@ -4,6 +4,7 @@ import {
   appDayRoute,
   appRootRoute,
   infoRootRoute,
+  isValidDateParam,
   makeAppRouteLink,
 } from "./routes";
 
@@ -14,7 +15,13 @@ describe("routes", () => {
 
   it("falls back to the app root without a date", () => {
     expect(makeAppRouteLink()).toBe(appRootRoute);
-    expect(appDayRoute).toBe("/:date(\\d{4}-\\d{2}-\\d{2})/");
+    expect(appDayRoute).toBe("/:date/");
+  });
+
+  it("validates day route parameters", () => {
+    expect(isValidDateParam("2024-02-29")).toBe(true);
+    expect(isValidDateParam("info")).toBe(false);
+    expect(isValidDateParam()).toBe(false);
   });
 
   it("exposes the info routes", () => {
