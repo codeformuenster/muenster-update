@@ -1,19 +1,15 @@
 import React, { FC } from "react";
-import { Route, Switch } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
 
 import { infoRootRoute, apiInfoRoute } from "../utils/routes";
 import LandingPage from "./LandingPage";
 import ApiInfoPage from "./ApiInfoPage";
 
 const InfoPage: FC = () => (
-  <Switch>
-    <Route path={apiInfoRoute}>
-      <ApiInfoPage />
-    </Route>
-    <Route path={infoRootRoute}>
-      <LandingPage />
-    </Route>
-  </Switch>
+  <Routes>
+    <Route path={apiInfoRoute} element={<ApiInfoPage />} />
+    <Route path={infoRootRoute} element={<LandingPage />} />
+  </Routes>
 );
 
 export default InfoPage;

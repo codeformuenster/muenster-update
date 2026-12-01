@@ -6,7 +6,9 @@ interface IStyledProjectNameProps {
   noBackground?: boolean;
 }
 
-const StyledProjectName: FC<IStyledProjectNameProps> = ({ noBackground }) => (
+const StyledProjectName: FC<IStyledProjectNameProps> = ({
+  noBackground = false,
+}) => (
   <span
     className={clsx(styles.styledName, {
       [styles.styledNameBackground]: !noBackground,
@@ -15,9 +17,5 @@ const StyledProjectName: FC<IStyledProjectNameProps> = ({ noBackground }) => (
     Münster Update
   </span>
 );
-
-StyledProjectName.defaultProps = {
-  noBackground: false,
-};
 
 export default StyledProjectName;
