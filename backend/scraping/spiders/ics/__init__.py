@@ -3,6 +3,11 @@ import scrapy
 from icalendar import Calendar
 from scraping.spiders import EventSpider
 
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+)
+
 
 def str_or_none(vevent_item, key):
 
@@ -19,6 +24,7 @@ class ICalendarSpider(EventSpider):
         resp = scrapy.Request(
             self.ics_url,
             errback=self.handle_error,
+            headers={"User-Agent": USER_AGENT},
         )
         yield resp
 

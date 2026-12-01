@@ -16,6 +16,7 @@ from scrapy.spiderloader import SpiderLoader
 
 from scraping.models import ScrapeRun
 from scraping.spiders import (
+    DatabaseExportPipeline,
     EventSpider,
     SanitizeHTMLPipeline,
     SpiderDefaultsPipeline,
@@ -198,7 +199,7 @@ class ScrapeMetricsTests(unittest.TestCase):
         )
 
 
-class ScrapeRunRecordingTests(unittest.TestCase):
+class ScrapeRunRecordingTests(unittest.IsolatedAsyncioTestCase):
     def test_from_crawler_connects_status_signals(self):
         class DummySpider(EventSpider):
             name = "dummy"
@@ -215,7 +216,7 @@ class ScrapeRunRecordingTests(unittest.TestCase):
             [signals.spider_opened, signals.spider_closed],
         )
 
-    def test_start_records_running_run(self):
+    async def test_start_records_running_run(self):
         spider = StatusRecordingSpider()
         spider.name = "k3"
         run = ScrapeRun(scraper="k3")
@@ -223,7 +224,7 @@ class ScrapeRunRecordingTests(unittest.TestCase):
         with patch.object(
             ScrapeRun.objects, "create", return_value=run
         ) as create:
-            spider._record_run_started(spider)
+            await spider._record_run_started(spider)
 
         create.assert_called_once_with(
             scraper="k3",
@@ -231,7 +232,7 @@ class ScrapeRunRecordingTests(unittest.TestCase):
         )
         self.assertIs(spider.scrape_run, run)
 
-    def test_finish_records_success_metrics(self):
+    async def test_finish_records_success_metrics(self):
         stats = MagicMock()
         stats.get_stats.return_value = {
             "item_scraped_count": 4,
@@ -246,7 +247,7 @@ class ScrapeRunRecordingTests(unittest.TestCase):
         spider.scrape_run = run
         spider.crawler = SimpleNamespace(stats=stats)
 
-        spider._record_run_finished(spider, "finished")
+        await spider._record_run_finished(spider, "finished")
 
         self.assertEqual(run.status, ScrapeRun.Status.SUCCESS)
         self.assertEqual(run.finish_reason, "finished")
@@ -256,7 +257,7 @@ class ScrapeRunRecordingTests(unittest.TestCase):
         self.assertIsNotNone(run.finished_at)
         run.save.assert_called_once_with()
 
-    def test_finish_records_errors(self):
+    async def test_finish_records_errors(self):
         stats = MagicMock()
         stats.get_stats.return_value = {
             "finish_reason_error": True,
@@ -268,7 +269,9 @@ class ScrapeRunRecordingTests(unittest.TestCase):
         spider.scrape_run = run
         spider.crawler = SimpleNamespace(stats=stats)
 
-        spider._record_run_finished(spider, "closespider_errorcount", "boom")
+        await spider._record_run_finished(
+            spider, "closespider_errorcount", "boom"
+        )
 
         self.assertEqual(run.status, ScrapeRun.Status.FAILED)
         self.assertEqual(run.finish_reason, "closespider_errorcount")
@@ -287,6 +290,14 @@ class PipelineTests(unittest.TestCase):
             {"source": "custom", "source_license": "CC BY 4.0"},
         )
 
+    def test_defaults_uses_crawler_spider_without_spider_arg(self):
+        crawler = SimpleNamespace(
+            spider=SimpleNamespace(defaults={"source": "default"})
+        )
+        pipeline = SpiderDefaultsPipeline.from_crawler(crawler)
+
+        self.assertEqual(pipeline.process_item({}), {"source": "default"})
+
     def test_sanitize_keeps_allowed_tags_only_in_formatted_description(self):
         item = {"description": "<b>Safe</b><script>bad()</script>"}
         cleaned = SanitizeHTMLPipeline().process_item(item, object())
@@ -298,6 +309,19 @@ class PipelineTests(unittest.TestCase):
             SanitizeHTMLPipeline().process_item(
                 {"name": "<b>bad</b>"}, object()
             )
+
+
+class DatabaseExportPipelineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_process_item_awaits_sync_save(self):
+        pipeline = DatabaseExportPipeline()
+        item = {"source_event_id": "1"}
+        with patch.object(
+            pipeline, "_save_item", return_value=item
+        ) as save_item:
+            result = await pipeline.process_item(item)
+
+        self.assertIs(result, item)
+        save_item.assert_called_once_with(item)
 
 
 class K3SpiderTests(unittest.TestCase):
@@ -481,9 +505,9 @@ class ICalendarSpiderTests(unittest.TestCase):
         for spider_class, _, _, _ in ICS_SNAPSHOTS:
             with self.subTest(spider=spider_class.name):
                 spider = spider_class()
-                self.assertEqual(
-                    next(spider.start_requests()).url, spider.ics_url
-                )
+                request = next(spider.start_requests())
+                self.assertEqual(request.url, spider.ics_url)
+                self.assertIn(b"Mozilla/5.0", request.headers[b"User-Agent"])
 
     def test_parses_real_calendar_snapshots(self):
         for spider_class, filename, needle, start in ICS_SNAPSHOTS:
