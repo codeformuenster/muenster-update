@@ -13,7 +13,7 @@ setup(
         "black",
         "bleach",
         "click",
-        "django>=5.2,<6",  # 5.2 LTS
+        "django>=6.1,<7",  # 5.2 LTS
         "django-cors-headers",
         "django-filter<25",  # 25.x dropped DRF schema generation support
         "djangorestframework",
