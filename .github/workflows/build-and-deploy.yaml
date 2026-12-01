@@ -159,6 +159,7 @@ jobs:
 
   frontend:
     name: Validate, test and build frontend
+    needs: check-api-client-up-to-date
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:

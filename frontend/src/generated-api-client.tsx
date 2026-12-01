@@ -139,6 +139,26 @@ export interface Organizer {
   name: string;
 }
 
+export interface ScrapeRun {
+  id: number;
+  scraper: string;
+  status?: "running" | "success" | "failed";
+  startedAt: string;
+  finishedAt?: string | null;
+  /**
+   * Duration of the scrape run in seconds
+   */
+  durationSeconds: string;
+  itemsScraped?: number;
+  requestCount?: number;
+  responseCount?: number;
+  redirectCount?: number;
+  httpErrorCount?: number;
+  spiderErrorCount?: number;
+  finishReason?: string;
+  errorMessage?: string;
+}
+
 export type ListEventsResponse = {
   count: number;
   next?: string | null;
@@ -1010,5 +1030,197 @@ export const useRetrieveOrganizer = ({
   >(
     (paramsInPath: RetrieveOrganizerPathParams) =>
       `/organizers/${paramsInPath.id}`,
+    { pathParams: { id }, ...props },
+  );
+
+export type ListScrapeRunsResponse = {
+  count: number;
+  next?: string | null;
+  previous?: string | null;
+  results: ScrapeRun[];
+};
+
+export interface ListScrapeRunsQueryParams {
+  /**
+   * Eine Seitenzahl in der paginierten Ergebnismenge.
+   */
+  page?: number;
+  /**
+   * Anzahl der pro Seite zurückzugebenden Ergebnisse.
+   */
+  limit?: number;
+}
+
+export type ListScrapeRunsProps = Omit<
+  GetProps<
+    ListScrapeRunsResponse,
+    | {
+        page?: string[];
+        limit?: string[];
+      }
+    | {
+        detail: string;
+      },
+    ListScrapeRunsQueryParams,
+    void
+  >,
+  "path"
+>;
+
+/**
+ * Anfragen an die `/scrapes` Schnittstelle geben den letzten Lauf jedes
+ * Scrapers zurück, inklusive Status, Laufzeit und Anzahl der verarbeiteten
+ * Einträge, Anfragen, Weiterleitungen und Fehler.
+ *
+ * Weitere Informationen zum Rückgabeschema und Parametern im
+ * [Swagger UI](/docs/) oder [ReDoc](/redoc/).
+ */
+export const ListScrapeRuns = (props: ListScrapeRunsProps) => (
+  <Get<
+    ListScrapeRunsResponse,
+    | {
+        page?: string[];
+        limit?: string[];
+      }
+    | {
+        detail: string;
+      },
+    ListScrapeRunsQueryParams,
+    void
+  >
+    path={`/scrapes`}
+
+    {...props}
+  />
+);
+
+export type UseListScrapeRunsProps = Omit<
+  UseGetProps<
+    ListScrapeRunsResponse,
+    | {
+        page?: string[];
+        limit?: string[];
+      }
+    | {
+        detail: string;
+      },
+    ListScrapeRunsQueryParams,
+    void
+  >,
+  "path"
+>;
+
+/**
+ * Anfragen an die `/scrapes` Schnittstelle geben den letzten Lauf jedes
+ * Scrapers zurück, inklusive Status, Laufzeit und Anzahl der verarbeiteten
+ * Einträge, Anfragen, Weiterleitungen und Fehler.
+ *
+ * Weitere Informationen zum Rückgabeschema und Parametern im
+ * [Swagger UI](/docs/) oder [ReDoc](/redoc/).
+ */
+export const useListScrapeRuns = (props: UseListScrapeRunsProps) =>
+  useGet<
+    ListScrapeRunsResponse,
+    | {
+        page?: string[];
+        limit?: string[];
+      }
+    | {
+        detail: string;
+      },
+    ListScrapeRunsQueryParams,
+    void
+  >(`/scrapes`, props);
+
+export interface RetrieveScrapeRunPathParams {
+  /**
+   * Ein eindeutiger Ganzzahl-Wert, der scrape run identifiziert.
+   */
+  id: string;
+}
+
+export type RetrieveScrapeRunProps = Omit<
+  GetProps<
+    ScrapeRun,
+    | {
+        id?: string[];
+      }
+    | {
+        detail: string;
+      },
+    void,
+    RetrieveScrapeRunPathParams
+  >,
+  "path"
+> &
+  RetrieveScrapeRunPathParams;
+
+/**
+ * Anfragen an die `/scrapes` Schnittstelle geben den letzten Lauf jedes
+ * Scrapers zurück, inklusive Status, Laufzeit und Anzahl der verarbeiteten
+ * Einträge, Anfragen, Weiterleitungen und Fehler.
+ *
+ * Weitere Informationen zum Rückgabeschema und Parametern im
+ * [Swagger UI](/docs/) oder [ReDoc](/redoc/).
+ */
+export const RetrieveScrapeRun = ({ id, ...props }: RetrieveScrapeRunProps) => (
+  <Get<
+    ScrapeRun,
+    | {
+        id?: string[];
+      }
+    | {
+        detail: string;
+      },
+    void,
+    RetrieveScrapeRunPathParams
+  >
+    path={`/scrapes/${id}`}
+
+    {...props}
+  />
+);
+
+export type UseRetrieveScrapeRunProps = Omit<
+  UseGetProps<
+    ScrapeRun,
+    | {
+        id?: string[];
+      }
+    | {
+        detail: string;
+      },
+    void,
+    RetrieveScrapeRunPathParams
+  >,
+  "path"
+> &
+  RetrieveScrapeRunPathParams;
+
+/**
+ * Anfragen an die `/scrapes` Schnittstelle geben den letzten Lauf jedes
+ * Scrapers zurück, inklusive Status, Laufzeit und Anzahl der verarbeiteten
+ * Einträge, Anfragen, Weiterleitungen und Fehler.
+ *
+ * Weitere Informationen zum Rückgabeschema und Parametern im
+ * [Swagger UI](/docs/) oder [ReDoc](/redoc/).
+ */
+export const useRetrieveScrapeRun = ({
+  id,
+  ...props
+}: UseRetrieveScrapeRunProps) =>
+  useGet<
+    ScrapeRun,
+    | {
+        id?: string[];
+      }
+    | {
+        detail: string;
+      },
+    void,
+    RetrieveScrapeRunPathParams
+  >(
+    (paramsInPath: RetrieveScrapeRunPathParams) =>
+      `/scrapes/${paramsInPath.id}`,
     { pathParams: { id }, ...props },
   );
