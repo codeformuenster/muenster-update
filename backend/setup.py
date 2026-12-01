@@ -15,7 +15,7 @@ setup(
         "click",
         "django>=5.2,<6",  # 5.2 LTS
         "django-cors-headers",
-        "django-filter<25",  # 25.x dropped DRF schema generation support
+        "django-filter<27",  # 25.x dropped DRF schema generation support
         "djangorestframework",
         "djangorestframework-camel-case",
         "flake8",
