@@ -4,6 +4,7 @@ import logging
 
 import bleach
 import scrapy
+from asgiref.sync import sync_to_async
 from geopy import Point
 from django.db import transaction
 from django.utils import timezone
@@ -47,7 +48,15 @@ def scrape_metrics(stats):
 
 
 class SpiderDefaultsPipeline:
-    def process_item(self, item, spider):
+    def __init__(self, crawler=None):
+        self.crawler = crawler
+
+    @classmethod
+    def from_crawler(cls, crawler):
+        return cls(crawler=crawler)
+
+    def process_item(self, item, spider=None):
+        spider = spider or self.crawler.spider
         for k, v in spider.defaults.items():
             item.setdefault(k, v)
         return item
@@ -75,7 +84,7 @@ class SanitizeHTMLPipeline:
         ],
     }
 
-    def process_item(self, item, spider):  # skipcq: PYL-W0613
+    def process_item(self, item, spider=None):  # skipcq: PYL-W0613
         if "description" in item:
             item["formatted_description"] = item["description"]
         for field in list(item):
@@ -101,7 +110,8 @@ class SanitizeHTMLPipeline:
 
 
 class DatabaseExportPipeline:
-    def process_item(self, item, spider):
+    @sync_to_async
+    def _save_item(self, item):
         with transaction.atomic():
             values = item.copy()
 
@@ -152,6 +162,9 @@ class DatabaseExportPipeline:
             event.save()
         return item
 
+    async def process_item(self, item, spider=None):
+        return await self._save_item(item)
+
 
 class EventSpider(scrapy.Spider):
 
@@ -168,22 +181,18 @@ class EventSpider(scrapy.Spider):
         )
         return spider
 
-    def _record_run_started(self, spider):
-        self.scrape_run = ScrapeRun.objects.create(
+    @sync_to_async
+    def _create_scrape_run(self, spider):
+        return ScrapeRun.objects.create(
             scraper=spider.name,
             status=ScrapeRun.Status.RUNNING,
         )
 
-    def _record_run_finished(self, spider, reason, error=None, **kwargs):
-        if self.scrape_run is None:
-            return
-        stats = spider.crawler.stats.get_stats()
-        metrics = scrape_metrics(stats)
-        failed = (
-            bool(stats.get("finish_reason_error"))
-            or reason != "finished"
-            or metrics["spider_error_count"] > 0
-        )
+    async def _record_run_started(self, spider):
+        self.scrape_run = await self._create_scrape_run(spider)
+
+    @sync_to_async
+    def _save_scrape_run(self, reason, metrics, failed, error):
         self.scrape_run.status = (
             ScrapeRun.Status.FAILED if failed else ScrapeRun.Status.SUCCESS
         )
@@ -194,6 +203,18 @@ class EventSpider(scrapy.Spider):
         for field, value in metrics.items():
             setattr(self.scrape_run, field, value)
         self.scrape_run.save()
+
+    async def _record_run_finished(self, spider, reason, error=None, **kwargs):
+        if self.scrape_run is None:
+            return
+        stats = spider.crawler.stats.get_stats()
+        metrics = scrape_metrics(stats)
+        failed = (
+            bool(stats.get("finish_reason_error"))
+            or reason != "finished"
+            or metrics["spider_error_count"] > 0
+        )
+        await self._save_scrape_run(reason, metrics, failed, error)
 
     async def start(self):
         for request in self.start_requests():
