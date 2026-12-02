@@ -70,6 +70,7 @@ jobs:
     name: Build backend container
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    needs: test-backend
     permissions:
       packages: write # push container images to GHCR
     steps:
