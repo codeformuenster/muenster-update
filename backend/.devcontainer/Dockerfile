@@ -5,7 +5,7 @@
 
 # Update the VARIANT arg in docker-compose.yml to pick a Python version: 3, 3.8, 3.7, 3.6 
 ARG VARIANT=3.15@sha256:6e261c4a01a94ab86485a6b9d08083c3e968ea51440c0c24b6efaa771c33312d
-FROM ghcr.io/astral-sh/uv:0.11.19 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
 FROM mcr.microsoft.com/vscode/devcontainers/python:${VARIANT}
 
 COPY --from=uv /uv /uvx /usr/local/bin/
