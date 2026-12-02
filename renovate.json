@@ -9,7 +9,9 @@
     "enabled": false
   },
   "lockFileMaintenance": {
-    "enabled": true
+    "enabled": true,
+    "automerge": true,
+    "automergeType": "pr"
   },
   "schedule": ["at any time"],
   "prHourlyLimit": 0,
@@ -21,8 +23,8 @@
       "pinDigests": true
     },
     {
-      "description": "Automerge patch and pin updates",
-      "matchUpdateTypes": ["patch", "digest", "pin", "pinDigest"],
+      "description": "Automerge major, patch, and pin updates",
+      "matchUpdateTypes": ["major", "patch", "digest", "pin", "pinDigest"],
       "automerge": true,
       "automergeType": "pr"
     },
