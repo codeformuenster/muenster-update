@@ -18,8 +18,8 @@ Regenerate `frontend/src/generated-api-client.tsx` whenever the backend API sche
 
    ```bash
    cd backend
-   source .venv/bin/activate  # or use the dev container
-   ./manage.py runserver 0.0.0.0:8000
+   uv sync  # or use the dev container
+   uv run ./manage.py runserver 0.0.0.0:8000
    ```
 
    Confirm `http://localhost:8000/openapi.json` reflects the local backend, not a stale deployed API. Never generate from staging or production.
@@ -50,7 +50,7 @@ Django's test client can dump the schema without a database connection. From `ba
 env DJANGO_SECRET_KEY=dev DJANGO_HOSTS=testserver \
   DB_HOST=localhost DB_PORT=5432 DB_NAME=muenster-update-dev \
   DB_USER=dbuser DB_PASSWORD=devpass PYTHONPATH=. \
-  .venv/bin/python - <<'PY'
+  uv run python - <<'PY'
 import json
 import os
 
@@ -96,20 +96,27 @@ npm run build       # production build
 
 ### Backend
 
-CI uses Python 3.15 and tox. From `backend/`:
+CI uses Python 3.15 and uv. From `backend/`:
 
 ```bash
-pip install tox
-tox                 # flake8, black --check, manage.py check, makemigrations --check, manage.py test events scraping
-```
-
-Test-only equivalent with dependencies already installed:
-
-```bash
-DJANGO_SECRET_KEY=tox-test-only DB_HOST=127.0.0.1 DB_PORT=5432 \
+uv sync --frozen
+uv run flake8
+uv run black --check .
+uv run ty check     # uses ty-baseline.json for pre-existing errors
+DJANGO_SECRET_KEY=ci-test-only DB_HOST=127.0.0.1 DB_PORT=5432 \
 DB_NAME=mj DB_USER=mj DB_PASSWORD=mj \
-python manage.py test events scraping
+uv run python manage.py check
+DJANGO_SECRET_KEY=ci-test-only DB_HOST=127.0.0.1 DB_PORT=5432 \
+DB_NAME=mj DB_USER=mj DB_PASSWORD=mj \
+uv run python manage.py makemigrations --check --dry-run
+DJANGO_SECRET_KEY=ci-test-only DB_HOST=127.0.0.1 DB_PORT=5432 \
+DB_NAME=mj DB_USER=mj DB_PASSWORD=mj \
+uv run python manage.py test events scraping
 ```
+
+`uv run ty check` fails only on type errors not already recorded in
+`backend/ty-baseline.json`. After fixing existing errors, refresh the baseline
+with `uv run ty check --update-baseline`.
 
 The tests use mocks and `SimpleTestCase`, so a running PostgreSQL database is not required, but Django settings still need the environment variables above. Use Python 3.15: on Python 3.14, Scrapy imports `compression.zstd`, which requires the `_zstd` extension that some local interpreters lack.
 

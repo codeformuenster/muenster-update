@@ -1,2 +1,53 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mj"
+dynamic = ["version"]
+description = "Database management, data import, and API for muenster-update"
+readme = "README.md"
+requires-python = ">=3.15"
+dependencies = [
+    "bleach",
+    "click",
+    "django>=5.2,<6",  # 5.2 LTS
+    "django-cors-headers",
+    "django-filter<25",  # 25.x dropped DRF schema generation support
+    "djangorestframework",
+    "djangorestframework-camel-case",
+    "geopy",
+    "gunicorn",
+    "icalendar",
+    "inflection",  # OpenAPI schema generation (DRF)
+    "markdown",
+    "psycopg2-binary",
+    "python-dotenv",
+    "pyyaml",
+    "scrapy",
+    "uritemplate",
+    "uvicorn[standard]",
+]
+
+[project.urls]
+Homepage = "https://muenster-update.de/"
+
+[dependency-groups]
+dev = [
+    "black",
+    "flake8",
+    "ty",
+]
+
+[tool.setuptools.dynamic]
+version = { attr = "mj.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["mj*", "events*", "scraping*"]
+exclude = ["scraping.tests*"]
+
 [tool.black]
 line-length = 79
+
+[tool.ty]
+baseline = "ty-baseline.json"

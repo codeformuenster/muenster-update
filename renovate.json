@@ -8,6 +8,9 @@
   "kustomize": {
     "enabled": false
   },
+  "lockFileMaintenance": {
+    "enabled": true
+  },
   "schedule": ["before 6am on monday"],
   "packageRules": [
     {
@@ -30,9 +33,20 @@
       "groupName": "frontend dev dependencies"
     },
     {
-      "description": "Backend: requirements.txt is compiled from setup.py (uv pip compile)",
-      "matchManagers": ["pip_requirements"],
+      "description": "Backend: dependencies are managed with uv (pyproject.toml and uv.lock)",
+      "matchManagers": ["pep621"],
       "groupName": "backend dependencies"
+    },
+    {
+      "description": "Group uv updates across setup-uv action inputs, Docker images, and Python dependencies",
+      "matchPackageNames": [
+        "astral-sh/setup-uv",
+        "astral-sh/uv",
+        "ghcr.io/astral-sh/uv",
+        "uv"
+      ],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "groupName": "uv"
     },
     {
       "description": "Look up frozenlist via the PyPI simple API to avoid no-result failures",
