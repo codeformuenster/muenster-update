@@ -18,7 +18,7 @@ Regenerate `frontend/src/generated-api-client.tsx` whenever the backend API sche
 
    ```bash
    cd backend
-   uv sync  # or use the dev container
+   uv sync
    uv run ./manage.py runserver 0.0.0.0:8000
    ```
 

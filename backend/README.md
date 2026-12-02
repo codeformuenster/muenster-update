@@ -27,21 +27,10 @@ All following commands are to be executed from the `backend` directory.
     ```
 
    Optionally, these variables and credentials can be changed. But development will work without any change, too.
-2. Start database: `docker-compose -f ../docker-compose.yml up -d db`
+2. Start a PostgreSQL database and create a database matching the `DB_*` values in `.env`.
 3. Migrate your database: `uv run ./manage.py migrate`
 4. Crawl events and store them in the database: `uv run ./manage.py crawl [crawler_name]`
 5. Start the API: `uv run ./manage.py runserver 0.0.0.0:8000`
-
-### DEPRECATED ALTERNATIVE: Develop in a container
-
-To open a shell inside a container with all dependencies installed, run:
-
-```bash
-# do this only once or if your pyproject.toml/uv.lock changes
-docker build -t muenster-update-backend -f deployment/Dockerfile.prod .
-# start a container
-docker run --rm -it -v $(pwd):/app:Z --entrypoint /bin/bash --network muenster-update_default -p 8000:8000 --env-file .env muenster-update-backend
-```
 
 ## General information
 
@@ -97,13 +86,12 @@ uv run ty check --update-baseline
 
 ### Backend has trouble connecting to the database
 
-```bash
-# Do this to debug the database container
-docker ps                                 # find out name of db container
-docker exec -it $containername bash       # log into db container
-env                                       # check if env variables are ok
+Check that PostgreSQL is running and that the `DB_*` values in `.env` match your database. If PostgreSQL runs in Docker, inspect it with:
 
-# If you changed the credentials in .env file, recreate db container:
-docker-compose down db -v
-docker-compose up db
+```bash
+docker ps
+docker exec -it <container> bash
+env
 ```
+
+If you changed the credentials in `.env`, recreate the database with the matching credentials.
