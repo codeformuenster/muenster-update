@@ -38,6 +38,17 @@
       "groupName": "backend dependencies"
     },
     {
+      "description": "Group uv updates across setup-uv action inputs, Docker images, and Python dependencies",
+      "matchPackageNames": [
+        "astral-sh/setup-uv",
+        "astral-sh/uv",
+        "ghcr.io/astral-sh/uv",
+        "uv"
+      ],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "groupName": "uv"
+    },
+    {
       "description": "Look up frozenlist via the PyPI simple API to avoid no-result failures",
       "matchDatasources": ["pypi"],
       "matchPackageNames": ["frozenlist","aiohttp"],
