@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 import scrapy
 
 from icalendar import Calendar
-from icalendar.error import IncompleteComponent, InvalidCalendar
+from icalendar.error import BrokenCalendarProperty, IncompleteComponent, InvalidCalendar
 from scraping.spiders import EventSpider
 
 TIME_ZONE = ZoneInfo("Europe/Berlin")
@@ -66,7 +66,7 @@ class ICalendarSpider(EventSpider):
             # RFC 5545 (one day for all-day events, else the start)
             try:
                 start, end = item.start, item.end
-            except (IncompleteComponent, InvalidCalendar) as e:
+            except (BrokenCalendarProperty, IncompleteComponent, InvalidCalendar) as e:
                 self.logger.warning(
                     "Skipping event %s with invalid start or end: %s",
                     item.get("UID"),

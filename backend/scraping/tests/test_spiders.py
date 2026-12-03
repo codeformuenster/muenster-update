@@ -2,9 +2,10 @@ import asyncio
 import json
 import os
 import unittest
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, unquote
 
@@ -22,7 +23,11 @@ from scraping.spiders import (
     SpiderDefaultsPipeline,
     scrape_metrics,
 )
-from scraping.spiders.ics import str_or_none
+from scraping.spiders.ics import ICalendarSpider, str_or_none
+from scraping.spiders.ics.coerde_events import CoerdeEventsSpider
+from scraping.spiders.ics.ekvw_ms import EkvwMsSpider
+from scraping.spiders.ics.f24_kultur import F24KulturSpider
+from scraping.spiders.ics.kulturbahnhof_hiltrup import KulturbahnhofHiltrupSpider
 from scraping.spiders.ics.peng_impro import PengImproSpider
 from scraping.spiders.k3 import K3Spider
 from scraping.spiders.muensterland import MuensterlandSpider
@@ -31,6 +36,8 @@ from scraping.spiders.stadt_muenster_veranstaltungskalender import (
     StadtMuensterKalenderSpider,
 )
 from scraping.spiders.tribe.hafenkaeserei import HafenkaesereiSpider
+from scraping.spiders.tribe.hotjazzclub import HotJazzClubSpider
+from scraping.spiders.tribe.skaters_palace import SkatersPalaceSpider
 
 FIXTURES = Path(__file__).parent / "fixtures"
 K3_URL = "http://download.k3.de/OpenData/Open_Data_Veranstaltungen_von_k3_stadtfuehrungen_FMPXMLRESULT.xml"
@@ -78,6 +85,15 @@ def xml_response(name, url="http://example.test/feed.xml"):
 
 def json_response(name, url="http://example.test/feed.json"):
     return TextResponse(url, body=fixture(name))
+
+
+def ics_event(*properties):
+    return "\n".join(("BEGIN:VEVENT", *properties, "END:VEVENT"))
+
+
+def ics_response(*events, url="http://example.test/events.ics"):
+    body = "\n".join(("BEGIN:VCALENDAR", "VERSION:2.0", *events, "END:VCALENDAR", ""))
+    return TextResponse(url, body=body.encode("utf-8"), encoding="utf-8")
 
 
 class SpiderDiscoveryTests(unittest.TestCase):
@@ -253,6 +269,41 @@ class ScrapeRunRecordingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.finish_reason, "closespider_errorcount")
         self.assertEqual(run.error_message, "boom")
         run.save.assert_called_once_with()
+
+
+class ScrapeRunExportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_every_spider_records_its_run_and_metrics(self):
+        loader = SpiderLoader(Settings({"SPIDER_MODULES": ["scraping.spiders"]}))
+        stats = {
+            "item_scraped_count": 4,
+            "downloader/request_count": 6,
+            "downloader/response_count": 6,
+            "downloader/response_status_count/302": 2,
+            "downloader/response_status_count/404": 1,
+        }
+
+        for name in loader.list():
+            with self.subTest(spider=name):
+                spider = cast(EventSpider, loader.load(name)())
+                run = ScrapeRun(scraper=name)
+                run.save = MagicMock()
+                setattr(spider, "crawler", SimpleNamespace(stats=SimpleNamespace(get_stats=lambda: stats)))
+
+                with patch.object(ScrapeRun.objects, "create", return_value=run) as create:
+                    await spider._record_run_started(spider)
+                await spider._record_run_finished(spider, "finished")
+
+                create.assert_called_once_with(scraper=name, status=ScrapeRun.Status.RUNNING)
+                self.assertEqual(run.status, ScrapeRun.Status.SUCCESS)
+                self.assertEqual(run.finish_reason, "finished")
+                self.assertEqual(run.items_scraped, 4)
+                self.assertEqual(run.request_count, 6)
+                self.assertEqual(run.response_count, 6)
+                self.assertEqual(run.redirect_count, 2)
+                self.assertEqual(run.http_error_count, 1)
+                self.assertEqual(run.spider_error_count, 0)
+                self.assertIsNotNone(run.finished_at)
+                run.save.assert_called_once_with()
 
 
 class PipelineTests(unittest.TestCase):
@@ -550,6 +601,44 @@ class TribeEventsSpiderTests(unittest.TestCase):
         self.assertEqual(len(items), 2)
         self.assertEqual(items[1].url, "https://hafenkaeserei.de/wp-json/tribe/events/v1/events?page=2")
 
+    def test_parse_event_handles_all_day_events(self):
+        event = HafenkaesereiSpider().parse_event(
+            self.event(
+                all_day=True,
+                start_date="2026-12-10 04:00:00",
+                end_date="2026-12-11 04:00:00",
+            )
+        )
+
+        self.assertEqual(event["start_date"], date(2026, 12, 10))
+        self.assertIsNone(event["start_time"])
+        self.assertEqual(event["end_date"], date(2026, 12, 11))
+        self.assertIsNone(event["end_time"])
+
+    def test_parse_event_moves_end_after_midnight_to_next_day(self):
+        event = HafenkaesereiSpider().parse_event(
+            self.event(
+                start_date="2026-12-10 22:00:00",
+                end_date="2026-12-10 01:00:00",
+            )
+        )
+
+        self.assertEqual(event["end_date"], date(2026, 12, 11))
+        self.assertEqual(event["end_time"], time(1, 0))
+
+    def test_ignore_venue_uses_default_location(self):
+        event = SkatersPalaceSpider().parse_event(self.event())
+
+        self.assertEqual(event["location"], SkatersPalaceSpider.default_location)
+        self.assertIsNone(event["lat"])
+        self.assertIsNone(event["lon"])
+
+    def test_hotjazzclub_marks_cancelled_events_invisible(self):
+        spider = HotJazzClubSpider()
+
+        self.assertFalse(spider.parse_event(self.event(title="Konzertabsage"))["visible"])
+        self.assertTrue(spider.parse_event(self.event(title="Konzert"))["visible"])
+
 
 class ICalendarSpiderTests(unittest.TestCase):
     def test_start_requests_use_each_calendar_url(self):
@@ -586,3 +675,224 @@ class ICalendarSpiderTests(unittest.TestCase):
         self.assertEqual(event["location"], None)
         self.assertEqual(event["organizer"], None)
         self.assertEqual(str_or_none({}, "SUMMARY"), None)
+
+    def test_skips_events_without_uid_summary_or_valid_start(self):
+        response = ics_response(
+            ics_event(
+                "SUMMARY:No UID",
+                "DTSTART:20261201T100000Z",
+                "DTEND:20261201T110000Z",
+            ),
+            ics_event(
+                "UID:no-summary@example.test",
+                "DTSTART:20261201T100000Z",
+                "DTEND:20261201T110000Z",
+            ),
+            ics_event(
+                "UID:broken@example.test",
+                "SUMMARY:Broken",
+                "DTSTART:not-a-date",
+                "DTEND:20261201T110000Z",
+            ),
+            ics_event(
+                "UID:valid@example.test",
+                "SUMMARY:Valid",
+                "DTSTART:20261201T100000Z",
+                "DTEND:20261201T110000Z",
+            ),
+        )
+
+        events = list(PengImproSpider().parse(response))
+
+        self.assertEqual([event["source_event_id"] for event in events], ["valid@example.test"])
+
+    def test_all_day_end_date_is_exclusive(self):
+        response = ics_response(
+            ics_event(
+                "UID:all-day@example.test",
+                "SUMMARY:All day",
+                "DTSTART;VALUE=DATE:20261201",
+                "DTEND;VALUE=DATE:20261203",
+            )
+        )
+
+        event = next(PengImproSpider().parse(response))
+
+        self.assertEqual(event["start_date"], date(2026, 12, 1))
+        self.assertIsNone(event["start_time"])
+        self.assertEqual(event["end_date"], date(2026, 12, 2))
+        self.assertIsNone(event["end_time"])
+
+    def test_placeholder_duration_removes_end(self):
+        class PlaceholderSpider(ICalendarSpider):
+            name = "placeholder"
+            ics_url = "http://example.test/events.ics"
+            placeholder_duration = timedelta(hours=1)
+
+        response = ics_response(
+            ics_event(
+                "UID:placeholder@example.test",
+                "SUMMARY:Placeholder",
+                "DTSTART:20261201T100000",
+                "DTEND:20261201T110000",
+            )
+        )
+
+        event = next(PlaceholderSpider().parse(response))
+
+        self.assertIsNone(event["end_date"])
+        self.assertIsNone(event["end_time"])
+
+    def test_uses_default_location_and_removes_date_prefix(self):
+        class VenueSpider(ICalendarSpider):
+            name = "venue"
+            ics_url = "http://example.test/events.ics"
+            default_location = "Venue"
+
+        response = ics_response(
+            ics_event(
+                "UID:venue@example.test",
+                "SUMMARY:01.12.2026 - Konzert",
+                "DTSTART:20261201T100000Z",
+                "DTEND:20261201T110000Z",
+            )
+        )
+
+        event = next(VenueSpider().parse(response))
+
+        self.assertEqual(event["name"], "Konzert")
+        self.assertEqual(event["location"], "Venue")
+
+    def test_converts_utc_times_to_berlin(self):
+        class BerlinSpider(ICalendarSpider):
+            name = "berlin"
+            ics_url = "http://example.test/events.ics"
+            convert_utc_times = True
+
+        response = ics_response(
+            ics_event(
+                "UID:berlin@example.test",
+                "SUMMARY:Konzert",
+                "DTSTART:20261201T100000Z",
+                "DTEND:20261201T110000Z",
+            )
+        )
+
+        event = next(BerlinSpider().parse(response))
+
+        self.assertEqual(event["start_time"], time(11, 0))
+        self.assertEqual(event["end_time"], time(12, 0))
+
+    def test_coerde_events_skips_stadt_muenster_duplicates(self):
+        response = ics_response(
+            ics_event(
+                "UID:stadt@example.test",
+                "SUMMARY:Stadt event",
+                "DTSTART:20261201T100000Z",
+                "DTEND:20261201T110000Z",
+                "URL:https://www.stadt-muenster.de/event",
+            ),
+            ics_event(
+                "UID:coerde@example.test",
+                "SUMMARY:Coerde event",
+                "DTSTART:20261201T100000Z",
+                "DTEND:20261201T110000Z",
+                "URL:https://coerde.example/event",
+            ),
+        )
+
+        events = list(CoerdeEventsSpider().parse(response))
+
+        self.assertEqual([event["source_event_id"] for event in events], ["coerde@example.test"])
+
+    def test_ekvw_normalizes_id_address_and_visibility(self):
+        response = ics_response(
+            ics_event(
+                "UID:20261213T180000-1324241@evangelische-termine.de",
+                "SUMMARY:Konzert",
+                "DTSTART:20261213T180000",
+                "DTEND:20261213T190000",
+                "DESCRIPTION:Ort: Trinitatiskirche\\nStraßburger Weg  15\\n48151 Münster",
+            ),
+            ics_event(
+                "UID:20261213T180000-999@evangelische-termine.de",
+                "SUMMARY:Konzert fällt aus",
+                "DTSTART:20261213T180000",
+                "DTEND:20261213T190000",
+            ),
+            ics_event(
+                "UID:20261213T180000-1000@evangelische-termine.de",
+                "SUMMARY:TEST Konzert",
+                "DTSTART:20261213T180000",
+                "DTEND:20261213T190000",
+            ),
+            ics_event(
+                "UID:20261213T180000-1001@evangelische-termine.de",
+                "SUMMARY:Testeintrag",
+                "DTSTART:20261213T180000",
+                "DTEND:20261213T190000",
+                "DESCRIPTION:Testeintrag",
+            ),
+        )
+
+        events = list(EkvwMsSpider().parse(response))
+
+        self.assertEqual(
+            [event["source_event_id"] for event in events],
+            [
+                "1324241@evangelische-termine.de",
+                "999@evangelische-termine.de",
+            ],
+        )
+        self.assertEqual(events[0]["location"], "Trinitatiskirche, Straßburger Weg 15, 48151 Münster")
+        self.assertTrue(events[0]["visible"])
+        self.assertFalse(events[1]["visible"])
+        self.assertIsNone(events[0]["end_date"])
+        self.assertIsNone(events[0]["end_time"])
+
+    def test_f24_normalizes_uid_and_skips_peng(self):
+        response = ics_response(
+            ics_event(
+                "UID:20261004T140000Z-20261004T160000Z-439@f24-kultur.de",
+                "SUMMARY:Konzert",
+                "DTSTART:20261004T140000Z",
+                "DTEND:20261004T160000Z",
+            ),
+            ics_event(
+                "UID:20261004T140000Z-20261004T160000Z-440@f24-kultur.de",
+                "SUMMARY:Peng! Show",
+                "DTSTART:20261004T140000Z",
+                "DTEND:20261004T160000Z",
+            ),
+        )
+
+        events = list(F24KulturSpider().parse(response))
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["source_event_id"], "439@f24-kultur.de")
+        self.assertEqual(events[0]["start_time"], time(16, 0))
+        self.assertEqual(events[0]["end_time"], time(18, 0))
+
+    def test_kulturbahnhof_skips_vouchers_and_extracts_ticket_url(self):
+        response = ics_response(
+            ics_event(
+                "UID:geschenkgutschein-1@example.test",
+                "SUMMARY:Geschenkgutschein",
+                "DTSTART:20261201T200000",
+                "DTEND:20261201T210000",
+            ),
+            ics_event(
+                "UID:event-1@example.test",
+                "SUMMARY:Konzert",
+                "DTSTART:20261201T200000",
+                "DTEND:20261201T210000",
+                "DESCRIPTION:Tickets: https://tickets.example/event\\nDetails",
+            ),
+        )
+
+        events = list(KulturbahnhofHiltrupSpider().parse(response))
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["url"], "https://tickets.example/event")
+        self.assertIsNone(events[0]["end_date"])
+        self.assertIsNone(events[0]["end_time"])
