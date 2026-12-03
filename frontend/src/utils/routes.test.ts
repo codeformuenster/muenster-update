@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  apiInfoChildRoute,
   apiInfoRoute,
   appDayRoute,
   appRootRoute,
+  infoIndexChildRoute,
+  infoParentRoute,
   infoRootRoute,
   isValidDateParam,
   makeAppRouteLink,
@@ -26,6 +29,9 @@ describe("routes", () => {
 
   it("exposes the info routes", () => {
     expect(infoRootRoute).toBe("/info/");
+    expect(infoParentRoute).toBe("/info//*");
+    expect(infoIndexChildRoute).toBe("/");
     expect(apiInfoRoute).toBe("/info/api/");
+    expect(apiInfoChildRoute).toBe("api/");
   });
 });
