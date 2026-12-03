@@ -73,6 +73,13 @@ END:VCALENDAR
 """
 
 
+# The ICS export of The Events Calendar has at most 30 events, so sites using
+# the plugin are read with TribeEventsSpider. These sites have only the
+# export, not the REST API.
+TRIBE_ICS_WITHOUT_API = {"st_liudger_ms"}
+TRIBE_ICS_URL = r"[?&](ical=1|post_type=tribe_events)\b"
+
+
 def fixture(name):
     return (FIXTURES / name).read_bytes()
 
@@ -191,6 +198,46 @@ class SpiderConfigurationTests(unittest.TestCase):
         tribe_datetime.now.assert_called_once_with(TRIBE_TIME_ZONE)
         query = parse_qs(request.url.split("?", 1)[1])
         self.assertEqual(query["start_date"], [berlin_now.date().isoformat()])
+
+    def test_ics_spiders_do_not_use_the_tribe_export(self):
+        for name in self.loader.list():
+            spider_class = self.loader.load(name)
+            if not issubclass(spider_class, ICalendarSpider) or name in TRIBE_ICS_WITHOUT_API:
+                continue
+            with self.subTest(spider=name):
+                self.assertNotRegex(
+                    spider_class.ics_url,
+                    TRIBE_ICS_URL,
+                    "The export has at most 30 events, use TribeEventsSpider",
+                )
+
+    def test_tribe_ics_exceptions_are_still_ics_spiders(self):
+        for name in TRIBE_ICS_WITHOUT_API:
+            with self.subTest(spider=name):
+                spider_class = self.loader.load(name)
+                if not issubclass(spider_class, ICalendarSpider):
+                    self.fail(f"{name} is not an ICalendarSpider")
+                self.assertRegex(spider_class.ics_url, TRIBE_ICS_URL)
+
+    def test_sites_with_the_events_calendar_use_the_rest_api(self):
+        # These spiders used the ICS export before
+        for name in (
+            "alzheimer_ms",
+            "bennohaus",
+            "fade_club",
+            "fusion_club",
+            "hafenkaeserei",
+            "hawerkamp",
+            "heaven",
+            "impro005",
+            "rare_guitar",
+            "repaircafe_ms",
+            "rieselfelder",
+            "seniorenvertretung_ms",
+            "studierendenwerk_ms",
+        ):
+            with self.subTest(spider=name):
+                self.assertTrue(issubclass(self.loader.load(name), TribeEventsSpider))
 
     def test_every_spider_has_source_defaults(self):
         for name in self.loader.list():
@@ -572,6 +619,39 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
         self.assertFalse(event.visible)
         self.assertEqual(event.name, "Updated")
 
+    def test_incomplete_source_coordinates_are_not_backfilled(self):
+        for lat, lon in ((51.96, None), (None, 7.62)):
+            with self.subTest(lat=lat, lon=lon):
+                location = self.location()
+                self.location_manager.get.return_value = location
+
+                with patch.object(self.pipeline, "geocode", return_value=None):
+                    self.pipeline.save_item(self.item(lat=lat, lon=lon))
+
+                self.assertIsNone(location.lat)
+                self.assertIsNone(location.lon)
+
+    def test_events_hidden_in_the_admin_stay_hidden(self):
+        # Spiders only set visible for cancelled events, so an item without
+        # it keeps the choice of the admin, even without dirty fields
+        location = Location(description="Venue", lat=51.96, lon=7.62, geometry_source="Test source")
+        self.location_manager.get.return_value = location
+        event = Event(
+            source=EventSource(name="Test source"),
+            source_event_id="event-1",
+            name="Event",
+            start_date=date(2026, 1, 1),
+            location=location,
+            visible=False,
+        )
+        self.event_manager.get.side_effect = None
+        self.event_manager.get.return_value = event
+
+        self.pipeline.save_item(self.item(name="Updated", lat=51.96, lon=7.62))
+
+        self.assertFalse(event.visible)
+        self.assertEqual(event.name, "Updated")
+
 
 class K3SpiderTests(unittest.TestCase):
     def test_start_request_uses_the_opendata_url(self):
@@ -750,7 +830,8 @@ class StadtMuensterKalenderSpiderTests(unittest.TestCase):
         self.assertEqual(event["location"], "Halle, Weg 1, 48143 Münster")
         self.assertEqual(event["mode"], "Konzert")
         self.assertEqual(event["organizer"], "Veranstalter")
-        self.assertTrue(event["visible"])
+        # Not set, so an event hidden in the admin stays hidden
+        self.assertNotIn("visible", event)
         self.assertEqual(request.method, "POST")
         self.assertEqual(request.cb_kwargs["page"], 2)
 
@@ -764,6 +845,29 @@ class StadtMuensterKalenderSpiderTests(unittest.TestCase):
         event_date = self.event_date(eventDateRemarks=[{"type": "CANCELLED"}])
         event = StadtMuensterKalenderSpider().parse_event_date(event_date)
         self.assertFalse(event["visible"])
+
+    def test_null_fields_do_not_end_the_crawl(self):
+        event_date = self.event_date(eventDateRemarks=None, eventSchedule=None)
+        event_date["eventInfo"].update(eventTags=None, subtitle=None, eventOrganizer=None)
+
+        event = StadtMuensterKalenderSpider().parse_event_date(event_date)
+
+        self.assertEqual(event["name"], "Titel")
+        self.assertEqual(event["description"], "Beschreibung")
+        self.assertEqual(event["location"], "Münster")
+        self.assertIsNone(event["mode"])
+        self.assertIsNone(event["organizer"])
+        self.assertNotIn("visible", event)
+
+    def test_parse_skips_event_dates_without_title(self):
+        untitled = self.event_date(id="date-2")
+        untitled["eventInfo"]["title"] = None
+        spider = StadtMuensterKalenderSpider()
+
+        with self.assertLogs(spider.logger.logger, "WARNING"):
+            items = list(spider.parse(self.response([untitled, self.event_date()]), page=1, where={}))
+
+        self.assertEqual([item["source_event_id"] for item in items], ["date-1"])
 
 
 class TribeEventsSpiderTests(unittest.TestCase):
@@ -890,7 +994,7 @@ class TribeEventsSpiderTests(unittest.TestCase):
         for title in cancelled_titles:
             with self.subTest(title=title):
                 self.assertFalse(spider.parse_event(self.event(title=title))["visible"])
-        self.assertTrue(spider.parse_event(self.event(title="Konzert"))["visible"])
+        self.assertNotIn("visible", spider.parse_event(self.event(title="Konzert")))
 
 
 class ICalendarSpiderTests(unittest.TestCase):
@@ -975,6 +1079,56 @@ class ICalendarSpiderTests(unittest.TestCase):
         self.assertIsNone(event["start_time"])
         self.assertEqual(event["end_date"], date(2026, 12, 2))
         self.assertIsNone(event["end_time"])
+
+    def test_events_without_end_have_no_end(self):
+        response = ics_response(
+            ics_event("UID:no-end@example.test", "SUMMARY:No end", "DTSTART:20261201T190000"),
+            ics_event(
+                "UID:all-day-no-end@example.test",
+                "SUMMARY:All day without end",
+                "DTSTART;VALUE=DATE:20261201",
+            ),
+            ics_event(
+                "UID:zero@example.test",
+                "SUMMARY:End equals start",
+                "DTSTART:20261201T190000",
+                "DTEND:20261201T190000",
+            ),
+            ics_event(
+                "UID:duration@example.test",
+                "SUMMARY:Duration",
+                "DTSTART:20261201T190000",
+                "DURATION:PT2H",
+            ),
+        )
+
+        events = {event["source_event_id"]: event for event in PengImproSpider().parse(response)}
+
+        for uid in ("no-end@example.test", "all-day-no-end@example.test", "zero@example.test"):
+            with self.subTest(uid=uid):
+                self.assertIsNone(events[uid]["end_date"])
+                self.assertIsNone(events[uid]["end_time"])
+        self.assertEqual(events["no-end@example.test"]["start_time"], time(19, 0))
+        self.assertEqual(events["duration@example.test"]["end_date"], date(2026, 12, 1))
+        self.assertEqual(events["duration@example.test"]["end_time"], time(21, 0))
+
+    def test_warns_about_cut_off_export_of_the_events_calendar(self):
+        def calendar(count, prodid="-//Bennohaus - ECPv6.18.5//NONSGML v1.0//EN"):
+            events = (
+                ics_event(f"UID:{i}@example.test", "SUMMARY:Event", "DTSTART:20261201T190000") for i in range(count)
+            )
+            body = "\n".join(("BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:{prodid}", *events, "END:VCALENDAR", ""))
+            return TextResponse("http://example.test/?ical=1", body=body.encode("utf-8"), encoding="utf-8")
+
+        spider = PengImproSpider()
+        with self.assertLogs(spider.logger.logger, "WARNING") as logs:
+            self.assertEqual(len(list(spider.parse(calendar(30)))), 30)
+        self.assertIn("TribeEventsSpider", logs.output[0])
+
+        for response in (calendar(29), calendar(30, prodid="-//Pfarrei Events//St. Liudger//DE")):
+            with self.subTest(response=response.text[:80]):
+                with self.assertNoLogs(spider.logger.logger, "WARNING"):
+                    list(spider.parse(response))
 
     def test_placeholder_duration_removes_end(self):
         class PlaceholderSpider(ICalendarSpider):
@@ -1116,6 +1270,12 @@ class ICalendarSpiderTests(unittest.TestCase):
                 "DTEND:20261213T190000",
             ),
             ics_event(
+                "UID:20261213T180000-1002@evangelische-termine.de",
+                "SUMMARY:TESTAMENT-Lesung",
+                "DTSTART:20261213T180000",
+                "DTEND:20261213T190000",
+            ),
+            ics_event(
                 "UID:20261213T180000-1001@evangelische-termine.de",
                 "SUMMARY:Testeintrag",
                 "DTSTART:20261213T180000",
@@ -1133,11 +1293,13 @@ class ICalendarSpiderTests(unittest.TestCase):
                 "999@evangelische-termine.de",
                 "998@evangelische-termine.de",
                 "997@evangelische-termine.de",
+                "1002@evangelische-termine.de",
             ],
         )
         self.assertEqual(events[0]["location"], "Trinitatiskirche, Straßburger Weg 15, 48151 Münster")
-        self.assertTrue(events[0]["visible"])
-        self.assertEqual([event["visible"] for event in events[1:]], [False, False, False])
+        self.assertNotIn("visible", events[0])
+        self.assertEqual([event["visible"] for event in events[1:4]], [False, False, False])
+        self.assertNotIn("visible", events[4])
         self.assertIsNone(events[0]["end_date"])
         self.assertIsNone(events[0]["end_time"])
 

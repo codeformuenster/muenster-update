@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -8,6 +9,10 @@ from icalendar.error import BrokenCalendarProperty, IncompleteComponent, Invalid
 from scraping.spiders import EventSpider
 
 TIME_ZONE = ZoneInfo("Europe/Berlin")
+# The ICS export of the WordPress plugin The Events Calendar, e.g.
+# "-//Bennohaus - ECPv6.18.5//NONSGML v1.0//EN", has at most 30 events
+TRIBE_PRODID = re.compile(r" - ECPv\d")
+TRIBE_EXPORT_LIMIT = 30
 
 
 def str_or_none(vevent_item, key):
@@ -57,6 +62,13 @@ class ICalendarSpider(EventSpider):
     def parse(self, response):
 
         ics_data = Calendar.from_ical(response.text)
+        if TRIBE_PRODID.search(str(ics_data.get("PRODID", ""))) and len(ics_data.events) >= TRIBE_EXPORT_LIMIT:
+            self.logger.warning(
+                "%s is an export of The Events Calendar with %d events, it is probably cut off; "
+                "use TribeEventsSpider if the site has the REST API",
+                self.ics_url,
+                len(ics_data.events),
+            )
 
         for item in ics_data.events:
             if "UID" not in item or "SUMMARY" not in item:
@@ -81,13 +93,14 @@ class ICalendarSpider(EventSpider):
             # The end date of all-day events is exclusive
             if end_time is None and end_date > start_date:
                 end_date -= timedelta(days=1)
-            if (
-                start_time is not None
-                and end_time is not None
-                and datetime.combine(end_date, end_time) - datetime.combine(start_date, start_time)
-                == self.placeholder_duration
-            ):
+            if "DTEND" not in item and "DURATION" not in item:
+                # The computed end is no information, a timed event would
+                # be shown as ending when it starts
                 end_date = end_time = None
+            elif start_time is not None and end_time is not None:
+                duration = datetime.combine(end_date, end_time) - datetime.combine(start_date, start_time)
+                if duration == timedelta(0) or duration == self.placeholder_duration:
+                    end_date = end_time = None
 
             clean_name = str(item["SUMMARY"]).removeprefix(f"{start.strftime('%d.%m.%Y')} - ")
 

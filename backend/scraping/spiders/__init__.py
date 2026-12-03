@@ -167,7 +167,7 @@ class DatabaseExportPipeline:
                 location_description = item["location"]
                 location = Location.objects.get(description=location_description)
                 if location.lat is None:
-                    if lat is not None:
+                    if lat is not None and lon is not None:
                         location.lat, location.lon = lat, lon
                         location.geometry_source = item["source"]
                         location.save()

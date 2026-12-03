@@ -136,8 +136,12 @@ class StadtMuensterKalenderSpider(EventSpider):
             raise ValueError(f"GraphQL query failed: {data['errors']}")
         event_dates = data["data"]["eventDates"]
         for event_date in event_dates["data"]:
-            organizer = event_date["eventInfo"]["eventOrganizer"] or {}
-            location = (event_date["eventSchedule"] or {}).get("eventLocation") or {}
+            info = event_date["eventInfo"]
+            if not (info.get("title") or "").strip():
+                self.logger.warning("Skipping event date %s without title", event_date["id"])
+                continue
+            organizer = info.get("eventOrganizer") or {}
+            location = (event_date.get("eventSchedule") or {}).get("eventLocation") or {}
             if OWN_ORGANIZERS.match(organizer.get("name") or "") or OWN_VENUES.match(location.get("name") or ""):
                 continue
             yield self.parse_event_date(event_date)
@@ -146,7 +150,7 @@ class StadtMuensterKalenderSpider(EventSpider):
 
     def parse_event_date(self, event_date):
         info = event_date["eventInfo"]
-        schedule = event_date["eventSchedule"] or {}
+        schedule = event_date.get("eventSchedule") or {}
         full_day = schedule.get("full_day")
         start = datetime.fromisoformat(event_date["start"]).astimezone(TIME_ZONE)
         end = event_date["end"] and datetime.fromisoformat(event_date["end"]).astimezone(TIME_ZONE)
@@ -154,11 +158,11 @@ class StadtMuensterKalenderSpider(EventSpider):
         if end and end < start:
             end = None
         location = schedule.get("eventLocation") or {}
-        types = [tag["label"] for tag in info["eventTags"] if tag["category"] == "TYPE"]
+        types = [tag["label"] for tag in info.get("eventTags") or [] if tag.get("category") == "TYPE"]
         item = {
             "source_event_id": event_date["id"],
             "name": info["title"].strip(),
-            "description": (join("\n\n", info["subtitle"], info["description"]) or None),
+            "description": (join("\n\n", info.get("subtitle"), info.get("description")) or None),
             "url": (f"https://www.stadt-muenster.de/veranstaltungskalender#/detail/{info['id']}/{event_date['id']}"),
             "start_date": start.date(),
             "start_time": None if full_day else start.time(),
@@ -175,8 +179,11 @@ class StadtMuensterKalenderSpider(EventSpider):
             "lat": location.get("latitude") or None,
             "lon": location.get("longitude") or None,
             "mode": types[0] if types else None,
-            "organizer": (info["eventOrganizer"] or {}).get("name") or None,
+            "organizer": (info.get("eventOrganizer") or {}).get("name") or None,
         }
-        remarks = {remark["type"] for remark in event_date["eventDateRemarks"]}
-        item["visible"] = not remarks & {"CANCELLED", "RESCHEDULED"}
+        remarks = {remark["type"] for remark in event_date.get("eventDateRemarks") or []}
+        if remarks & {"CANCELLED", "RESCHEDULED"}:
+            # Only hide events, never show them again, so events hidden in
+            # the admin stay hidden
+            item["visible"] = False
         return item

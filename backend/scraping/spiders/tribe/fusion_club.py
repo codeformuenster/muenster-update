@@ -1,7 +1,7 @@
-from scraping.spiders.ics import ICalendarSpider
+from scraping.spiders.tribe import TribeEventsSpider
 
 
-class FusionClubSpider(ICalendarSpider):
+class FusionClubSpider(TribeEventsSpider):
     name = "fusion_club"
 
     defaults = {
@@ -9,5 +9,5 @@ class FusionClubSpider(ICalendarSpider):
         "source_license": None,
     }
 
-    ics_url = "https://www.fusion-club.de/events/?ical=1"
+    base_url = "https://www.fusion-club.de"
     default_location = "Hafenweg 46, 48155 Münster"

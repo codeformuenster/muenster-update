@@ -24,7 +24,10 @@ estimated the integration effort.
   default, see the time zone limitation below. `placeholder_duration`
   leaves out ends that a feed made up, e.g. pretix and
   evangelische-termine.de set DTEND = DTSTART + 1 h for events without an
-  end (real one-hour events lose their end, too).
+  end (real one-hour events lose their end, too). Events without `DTEND`
+  and `DURATION`, or ending when they start, have no end. Feeds exported
+  by The Events Calendar (`PRODID` with `ECPv`) with 30 events log a
+  warning, they are probably cut off.
 - **`TribeEventsSpider`** (`spiders/tribe/`) reads the REST API of the
   WordPress plugin The Events Calendar (`base_url`). Its ICS export is
   capped at 30 events, the API is paginated. `source_event_id` has the
@@ -32,24 +35,29 @@ estimated the integration effort.
   IDs. The export uses other IDs for some single events (e.g. all of
   Friedenskapelle's), those events already imported from ICS are imported
   once more (in the local test DB: 2 of Hafenkäserei, 1 of StattReisen).
-  The API returns events of the next `days_ahead` (365) days.
+  The API returns events of the next `days_ahead` (365) days. A test
+  ensures that no `ICalendarSpider` uses the export (`?ical=1`,
+  `post_type=tribe_events`), except sites without the REST API
+  (`TRIBE_ICS_WITHOUT_API`).
   `default_location` is used for events without a venue, `ignore_venue`
   for sites misusing the venue field. Venue coordinates are passed on.
 - All spiders send the user agent `muenster-update (+https://muenster-update.de/)`
   (`EventSpider.custom_settings`), `yesticket.org` blocks Scrapy's default
   one.
 - **Geocoding** (`DatabaseExportPipeline`): Locations get the coordinates
-  from the source if it has them (Stadt Münster calendar, Tribe venues),
-  also existing locations without coordinates. Otherwise Nominatim is
-  asked at most once per second and failed requests are not retried
-  (`URLLibAdapter`, `RateLimiter(max_retries=0)`); a location whose
-  geocoding fails is saved without coordinates, so it is not requested
-  again in the next crawl. After an error of the service (e.g. rate
-  limited, blocked, timeout) Nominatim is not asked again in the same
-  crawl. Events without a location are dropped before geocoding.
+  from the source if it has both latitude and longitude (Stadt Münster
+  calendar, Tribe venues), also existing locations without coordinates.
+  Otherwise Nominatim is asked at most once per second and failed requests
+  are not retried immediately (`URLLibAdapter`,
+  `RateLimiter(max_retries=0)`). Locations without coordinates are saved
+  and geocoded again when a later item has them. Transient errors (e.g.
+  timeouts) only skip the current location; if Nominatim blocks the
+  crawler or reports an exceeded quota, it is not asked again for the rest
+  of the spider. Events without a location are dropped before geocoding.
 - **`visible`**: `stadt_muenster_kalender`, `ekvw_ms` and `hotjazzclub` set
-  it for every event (hidden if cancelled or moved). To keep a manual
-  choice in the admin, add `visible` to the event's dirty fields.
+  it to false for cancelled or moved events, but never back to true, so
+  events hidden in the admin stay hidden. An event that is no longer
+  cancelled must be shown again in the admin.
 - `SanitizeHTMLPipeline` removes `<script>` and `<style>` elements with
   their content from descriptions (KSHG embeds a calendar widget's JSON).
 
@@ -72,18 +80,18 @@ Upcoming events per crawl on 2026-09-25:
 | `rare_guitar` | Rare Guitar | Tribe REST | ~50 | Was ICS (30 events). |
 | `stattreisen` | StattReisen Münster (city tours) | Tribe REST | ~47 | Was ICS. |
 | `kulturbahnhof_hiltrup` | Kulturbahnhof Hiltrup e.V. | ICS (pretix) | ~28 | Skips the gift voucher entry. Placeholder ends (+1 h) are left out, URL is the ticket shop page from the description. |
-| `st_liudger_ms` | Pfarrei St. Liudger Münster | ICS | ~17 | |
+| `st_liudger_ms` | Pfarrei St. Liudger Münster | ICS | ~17 | URL like the export of The Events Calendar, but no REST API (404) and an own `PRODID`. |
 | `peng_impro` | Peng! Improvisationstheater | ICS (yesticket) | ~16 | |
-| `hawerkamp` | Hawerkamp 31 e.V. | ICS | ~13 | Each exhibition day is an event. |
-| `repaircafe_ms` | Repair Café Münster | ICS | ~11 | Redirects unknown user agents to google.com. |
-| `fusion_club`, `fade_club`, `heaven` | Fusion Club, Fade Club, heaven | ICS | ~9, ~9, ~7 | No `LOCATION`, fixed address (without the club name, which Nominatim does not know). |
-| `rieselfelder` | Biologische Station Rieselfelder Münster | ICS | ~8 | |
-| `impro005` | IMPRO 005 | ICS | ~8 | |
-| `seniorenvertretung_ms` | Kommunale Seniorenvertretung Münster | ICS | ~5 | |
+| `hawerkamp` | Hawerkamp 31 e.V. | Tribe REST | ~13 | Each exhibition day is an event. |
+| `repaircafe_ms` | Repair Café Münster | Tribe REST | ~11 | Redirects unknown user agents to google.com. |
+| `fusion_club`, `fade_club`, `heaven` | Fusion Club, Fade Club, heaven | Tribe REST | ~9, ~9, ~7 | No venue, fixed address (without the club name, which Nominatim does not know). |
+| `rieselfelder` | Biologische Station Rieselfelder Münster | Tribe REST | ~8 | |
+| `impro005` | IMPRO 005 | Tribe REST | ~8 | |
+| `seniorenvertretung_ms` | Kommunale Seniorenvertretung Münster | Tribe REST | ~5 | |
 | `studierendenwerk_ms` | Studierendenwerk Münster | Tribe REST | ~75 | Was ICS, which only had the current month. Rate limits quickly (429). |
-| `bennohaus` | Bennohaus | ICS | ~4 | |
+| `bennohaus` | Bennohaus | Tribe REST | ~4 | |
 | `f24_kultur` | F24 Kulturkneipe | ICS (Events Made Easy) | ~2 | Real UTC times, `convert_utc_times`. Skips Peng! shows (in `peng_impro`). `source_event_id` without the times from the UID. |
-| `alzheimer_ms` | Alzheimer Gesellschaft Münster e.V. | ICS | ~3 | |
+| `alzheimer_ms` | Alzheimer Gesellschaft Münster e.V. | Tribe REST | ~3 | |
 | `k3` | k3 stadtführungen | XML | 0 | **Broken**: the open data XML returns 404. The tours are in the Stadt Münster calendar; k3's ticket shop also has a Tribe REST API. |
 | `muensterland`, `muensterland_ev` | münsterLAND.digital, Münsterland e.V. | JSON | | Not re-checked (need credentials). |
 
@@ -93,7 +101,8 @@ Upcoming events per crawl on 2026-09-25:
   `DTSTART` and `DTEND` is stored without conversion. That is right for
   `TZID=Europe/Berlin` and also for The Events Calendar sites whose
   WordPress time zone is set to UTC (they label local times as `TZID=UTC`,
-  e.g. Hawerkamp, IMPRO 005), which a conversion would shift by 1–2 hours.
+  e.g. Hawerkamp and IMPRO 005 before they used the REST API), which a
+  conversion would shift by 1–2 hours.
   Feeds with real UTC times (`…Z`) are 1–2 hours off without it, so they
   need `convert_utc_times = True`, like `f24_kultur` (Events Made Easy).
   Indico and Drupal feeds need it too when they are added.

@@ -1,7 +1,7 @@
-from scraping.spiders.ics import ICalendarSpider
+from scraping.spiders.tribe import TribeEventsSpider
 
 
-class FadeClubSpider(ICalendarSpider):
+class FadeClubSpider(TribeEventsSpider):
     name = "fade_club"
 
     defaults = {
@@ -9,5 +9,5 @@ class FadeClubSpider(ICalendarSpider):
         "source_license": None,
     }
 
-    ics_url = "https://www.fade-club.de/events/?ical=1"
+    base_url = "https://www.fade-club.de"
     default_location = "Am Hawerkamp 31, 48155 Münster"

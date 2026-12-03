@@ -23,5 +23,7 @@ class HotJazzClubSpider(TribeEventsSpider):
 
     def parse_event(self, event):
         item = super().parse_event(event)
-        item["visible"] = not CANCELLED.search(item["name"])
+        if CANCELLED.search(item["name"]):
+            # Only hide events, so events hidden in the admin stay hidden
+            item["visible"] = False
         return item

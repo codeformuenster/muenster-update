@@ -1,7 +1,7 @@
-from scraping.spiders.ics import ICalendarSpider
+from scraping.spiders.tribe import TribeEventsSpider
 
 
-class HeavenSpider(ICalendarSpider):
+class HeavenSpider(TribeEventsSpider):
     name = "heaven"
 
     defaults = {
@@ -9,5 +9,5 @@ class HeavenSpider(ICalendarSpider):
         "source_license": None,
     }
 
-    ics_url = "https://heaven-muenster.de/events/?ical=1"
+    base_url = "https://heaven-muenster.de"
     default_location = "Hafenweg 46, 48155 Münster"
