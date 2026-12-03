@@ -35,8 +35,10 @@ from scraping.spiders.muensterland_ev import MuensterlandEvSpider
 from scraping.spiders.stadt_muenster_veranstaltungskalender import (
     StadtMuensterKalenderSpider,
 )
+from scraping.spiders.tribe import TribeEventsSpider
 from scraping.spiders.tribe.hafenkaeserei import HafenkaesereiSpider
 from scraping.spiders.tribe.hotjazzclub import HotJazzClubSpider
+from scraping.spiders.tribe.kshg import KshgSpider
 from scraping.spiders.tribe.skaters_palace import SkatersPalaceSpider
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -136,6 +138,42 @@ class SpiderDiscoveryTests(unittest.TestCase):
             },
         )
         self.assertEqual(len(names), len(set(names)))
+
+
+class SpiderConfigurationTests(unittest.TestCase):
+    def setUp(self):
+        self.loader = SpiderLoader(Settings({"SPIDER_MODULES": ["scraping.spiders"]}))
+
+    def test_ics_spiders_use_their_calendar_url(self):
+        for name in self.loader.list():
+            spider_class = self.loader.load(name)
+            if not issubclass(spider_class, ICalendarSpider):
+                continue
+            with self.subTest(spider=name):
+                spider = spider_class()
+                self.assertEqual(start_requests(spider)[0].url, spider.ics_url)
+
+    def test_tribe_spiders_use_their_base_url_and_date_range(self):
+        today = date.today()
+        for name in self.loader.list():
+            spider_class = self.loader.load(name)
+            if not issubclass(spider_class, TribeEventsSpider):
+                continue
+            with self.subTest(spider=name):
+                spider = spider_class()
+                request = start_requests(spider)[0]
+                self.assertTrue(request.url.startswith(f"{spider.base_url}/wp-json/tribe/events/v1/events?"))
+                query = parse_qs(request.url.split("?", 1)[1])
+                self.assertEqual(query["start_date"], [today.isoformat()])
+                self.assertEqual(query["end_date"], [(today + timedelta(days=spider.days_ahead)).isoformat()])
+                self.assertEqual(query["per_page"], ["50"])
+
+    def test_every_spider_has_source_defaults(self):
+        for name in self.loader.list():
+            with self.subTest(spider=name):
+                spider = cast(EventSpider, self.loader.load(name)())
+                self.assertTrue(spider.defaults["source"])
+                self.assertIn("source_license", spider.defaults)
 
 
 class EventSpiderTests(unittest.TestCase):
@@ -633,10 +671,25 @@ class TribeEventsSpiderTests(unittest.TestCase):
         self.assertIsNone(event["lat"])
         self.assertIsNone(event["lon"])
 
+    def test_default_location_is_used_when_venue_is_missing(self):
+        event = KshgSpider().parse_event(self.event(venue=None))
+
+        self.assertEqual(event["location"], KshgSpider.default_location)
+        self.assertIsNone(event["lat"])
+        self.assertIsNone(event["lon"])
+
     def test_hotjazzclub_marks_cancelled_events_invisible(self):
         spider = HotJazzClubSpider()
+        cancelled_titles = (
+            "Konzertabsage",
+            "Konzertverschiebung",
+            "abgesagt",
+            "verschoben auf 13.05.2027",
+        )
 
-        self.assertFalse(spider.parse_event(self.event(title="Konzertabsage"))["visible"])
+        for title in cancelled_titles:
+            with self.subTest(title=title):
+                self.assertFalse(spider.parse_event(self.event(title=title))["visible"])
         self.assertTrue(spider.parse_event(self.event(title="Konzert"))["visible"])
 
 
@@ -735,13 +788,21 @@ class ICalendarSpiderTests(unittest.TestCase):
                 "SUMMARY:Placeholder",
                 "DTSTART:20261201T100000",
                 "DTEND:20261201T110000",
-            )
+            ),
+            ics_event(
+                "UID:regular@example.test",
+                "SUMMARY:Regular",
+                "DTSTART:20261201T100000",
+                "DTEND:20261201T120000",
+            ),
         )
 
-        event = next(PlaceholderSpider().parse(response))
+        placeholder, regular = PlaceholderSpider().parse(response)
 
-        self.assertIsNone(event["end_date"])
-        self.assertIsNone(event["end_time"])
+        self.assertIsNone(placeholder["end_date"])
+        self.assertIsNone(placeholder["end_time"])
+        self.assertEqual(regular["end_date"], date(2026, 12, 1))
+        self.assertEqual(regular["end_time"], time(12, 0))
 
     def test_uses_default_location_and_removes_date_prefix(self):
         class VenueSpider(ICalendarSpider):
@@ -755,13 +816,21 @@ class ICalendarSpiderTests(unittest.TestCase):
                 "SUMMARY:01.12.2026 - Konzert",
                 "DTSTART:20261201T100000Z",
                 "DTEND:20261201T110000Z",
-            )
+            ),
+            ics_event(
+                "UID:explicit@example.test",
+                "SUMMARY:Konzert",
+                "DTSTART:20261201T100000Z",
+                "DTEND:20261201T110000Z",
+                "LOCATION:Explicit venue",
+            ),
         )
 
-        event = next(VenueSpider().parse(response))
+        default_event, explicit_event = VenueSpider().parse(response)
 
-        self.assertEqual(event["name"], "Konzert")
-        self.assertEqual(event["location"], "Venue")
+        self.assertEqual(default_event["name"], "Konzert")
+        self.assertEqual(default_event["location"], "Venue")
+        self.assertEqual(explicit_event["location"], "Explicit venue")
 
     def test_converts_utc_times_to_berlin(self):
         class BerlinSpider(ICalendarSpider):
@@ -775,13 +844,21 @@ class ICalendarSpiderTests(unittest.TestCase):
                 "SUMMARY:Konzert",
                 "DTSTART:20261201T100000Z",
                 "DTEND:20261201T110000Z",
-            )
+            ),
+            ics_event(
+                "UID:floating@example.test",
+                "SUMMARY:Konzert",
+                "DTSTART:20261201T100000",
+                "DTEND:20261201T110000",
+            ),
         )
 
-        event = next(BerlinSpider().parse(response))
+        utc_event, floating_event = BerlinSpider().parse(response)
 
-        self.assertEqual(event["start_time"], time(11, 0))
-        self.assertEqual(event["end_time"], time(12, 0))
+        self.assertEqual(utc_event["start_time"], time(11, 0))
+        self.assertEqual(utc_event["end_time"], time(12, 0))
+        self.assertEqual(floating_event["start_time"], time(10, 0))
+        self.assertEqual(floating_event["end_time"], time(11, 0))
 
     def test_coerde_events_skips_stadt_muenster_duplicates(self):
         response = ics_response(
@@ -821,6 +898,18 @@ class ICalendarSpiderTests(unittest.TestCase):
                 "DTEND:20261213T190000",
             ),
             ics_event(
+                "UID:20261213T180000-998@evangelische-termine.de",
+                "SUMMARY:Konzert entfällt",
+                "DTSTART:20261213T180000",
+                "DTEND:20261213T190000",
+            ),
+            ics_event(
+                "UID:20261213T180000-997@evangelische-termine.de",
+                "SUMMARY:Konzert abgesagt",
+                "DTSTART:20261213T180000",
+                "DTEND:20261213T190000",
+            ),
+            ics_event(
                 "UID:20261213T180000-1000@evangelische-termine.de",
                 "SUMMARY:TEST Konzert",
                 "DTSTART:20261213T180000",
@@ -842,11 +931,13 @@ class ICalendarSpiderTests(unittest.TestCase):
             [
                 "1324241@evangelische-termine.de",
                 "999@evangelische-termine.de",
+                "998@evangelische-termine.de",
+                "997@evangelische-termine.de",
             ],
         )
         self.assertEqual(events[0]["location"], "Trinitatiskirche, Straßburger Weg 15, 48151 Münster")
         self.assertTrue(events[0]["visible"])
-        self.assertFalse(events[1]["visible"])
+        self.assertEqual([event["visible"] for event in events[1:]], [False, False, False])
         self.assertIsNone(events[0]["end_date"])
         self.assertIsNone(events[0]["end_time"])
 
@@ -888,11 +979,20 @@ class ICalendarSpiderTests(unittest.TestCase):
                 "DTEND:20261201T210000",
                 "DESCRIPTION:Tickets: https://tickets.example/event\\nDetails",
             ),
+            ics_event(
+                "UID:event-2@example.test",
+                "SUMMARY:Konzert",
+                "DTSTART:20261201T200000",
+                "DTEND:20261201T210000",
+                "URL:https://original.example/event",
+                "DESCRIPTION:Tickets: https://tickets.example/other\\nDetails",
+            ),
         )
 
         events = list(KulturbahnhofHiltrupSpider().parse(response))
 
-        self.assertEqual(len(events), 1)
+        self.assertEqual(len(events), 2)
         self.assertEqual(events[0]["url"], "https://tickets.example/event")
+        self.assertEqual(events[1]["url"], "https://original.example/event")
         self.assertIsNone(events[0]["end_date"])
         self.assertIsNone(events[0]["end_time"])
