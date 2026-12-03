@@ -1,14 +1,16 @@
 """Spiders for WordPress sites using the plugin The Events Calendar."""
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from html import unescape
 from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo
 
 import scrapy
 
 from scraping.spiders import EventSpider
 
 DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+TIME_ZONE = ZoneInfo("Europe/Berlin")
 
 
 def uid_timestamp(value: datetime) -> int:
@@ -30,7 +32,7 @@ class TribeEventsSpider(EventSpider):
     days_ahead = 365
 
     async def start(self):
-        today = date.today()
+        today = datetime.now(TIME_ZONE).date()
         query = urlencode(
             {
                 "start_date": today.isoformat(),
@@ -97,4 +99,4 @@ class TribeEventsSpider(EventSpider):
                 "country",
             )
         )
-        return ", ".join(part for part in parts if part) or (self.default_location)
+        return ", ".join(part for part in parts if part) or self.default_location

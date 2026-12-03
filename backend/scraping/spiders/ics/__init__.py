@@ -89,10 +89,7 @@ class ICalendarSpider(EventSpider):
             ):
                 end_date = end_time = None
 
-            clean_name = str(item["SUMMARY"])
-            prefix = f"{start.strftime('%d.%m.%Y')} - "
-            if clean_name.startswith(prefix):
-                clean_name = clean_name.replace(prefix, "")
+            clean_name = str(item["SUMMARY"]).removeprefix(f"{start.strftime('%d.%m.%Y')} - ")
 
             event = {
                 "source_event_id": str(item["UID"]),

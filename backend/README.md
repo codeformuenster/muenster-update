@@ -67,6 +67,25 @@ To upgrade all dependencies, run `uv lock --upgrade` followed by `uv sync`. The
 optional flag `--upgrade-package <name>` will upgrade only the requested
 package.
 
+### Linting and formatting
+
+The project uses [Ruff](https://docs.astral.sh/ruff/) for linting and
+formatting:
+
+```bash
+uv run ruff check
+uv run ruff format --check
+```
+
+Use `uv run ruff check --fix` and `uv run ruff format` to apply fixes. Ruff is
+configured in `pyproject.toml`.
+
+### Git hooks
+
+Install the hooks once with `prek install` (or `pre-commit install` if using
+pre-commit directly). The hooks run Ruff, Ruff format, ty, and `uv-lock` before
+committing.
+
 ### Type checking
 
 The project uses [ty](https://docs.astral.sh/ty/) for type checking:

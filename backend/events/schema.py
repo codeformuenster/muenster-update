@@ -1,30 +1,42 @@
-from django.utils import translation
+from django_filters import filters
 from rest_framework.schemas.openapi import AutoSchema
 
 
 class CamelizingAutoSchema(AutoSchema):
     # Via https://github.com/vbabiy/djangorestframework-camel-case/issues/79
 
-    def get_operation(self, path, method):
-        # Rest Framework translates the descriptions of its built-in
-        # parameters (page, limit, id), keep them English like the rest of
-        # the schema
-        with translation.override("en"):
-            return super().get_operation(path, method)
+    @staticmethod
+    def filter_schema(filter_):
+        schema: dict[str, object]
+        if isinstance(filter_, filters.NumberFilter):
+            schema = {"type": "integer"}
+        elif isinstance(filter_, filters.DateFilter):
+            schema = {"type": "string", "format": "date"}
+        elif isinstance(filter_, filters.DateTimeFilter):
+            schema = {"type": "string", "format": "date-time"}
+        elif isinstance(filter_, filters.TimeFilter):
+            schema = {"type": "string", "format": "time"}
+        elif isinstance(filter_, filters.BooleanFilter):
+            schema = {"type": "boolean"}
+        else:
+            schema = {"type": "string"}
+        choices = filter_.extra.get("choices")
+        if choices:
+            schema["enum"] = [value for value, _ in choices]
+        return schema
 
     def get_filter_parameters(self, path, method):
-        # django-filter removed its schema generation, so build the query
-        # parameters from the filterset like its former
-        # DjangoFilterBackend.get_schema_operation_parameters did
+        # django-filter's schema generation emits every filter as a string
+        # before 25 and was removed in 25, so describe the filterset fields
+        # ourselves.
         if not self.allows_filters(path, method):
             return []
         parameters = []
         for filter_backend in self.view.filter_backends:
             backend = filter_backend()
-            if hasattr(backend, "get_schema_operation_parameters"):
-                parameters += backend.get_schema_operation_parameters(self.view)
-                continue
             if not hasattr(backend, "get_filterset_class"):
+                if hasattr(backend, "get_schema_operation_parameters"):
+                    parameters += backend.get_schema_operation_parameters(self.view)
                 continue
             filterset_class = backend.get_filterset_class(self.view, self.view.get_queryset())
             if filterset_class is None:
@@ -35,8 +47,8 @@ class CamelizingAutoSchema(AutoSchema):
                         "name": name,
                         "required": filter_.extra["required"],
                         "in": "query",
-                        "description": str(name if filter_.label is None else filter_.label),
-                        "schema": {"type": "string"},
+                        "description": filter_.label or name,
+                        "schema": self.filter_schema(filter_),
                     }
                 )
         return parameters

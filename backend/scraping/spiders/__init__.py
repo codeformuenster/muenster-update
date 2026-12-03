@@ -9,7 +9,13 @@ from django.db import transaction
 from django.utils import timezone
 from geopy import Point
 from geopy.adapters import URLLibAdapter
-from geopy.exc import GeocoderQueryError, GeocoderServiceError
+from geopy.exc import (
+    GeocoderAuthenticationFailure,
+    GeocoderInsufficientPrivileges,
+    GeocoderQueryError,
+    GeocoderQuotaExceeded,
+    GeocoderServiceError,
+)
 from geopy.extra.rate_limiter import RateLimiter
 from geopy.geocoders import Nominatim
 from scrapy import signals
@@ -123,7 +129,7 @@ class DatabaseExportPipeline:
     # the rate limit.
     geocode = RateLimiter(
         Nominatim(
-            user_agent="muenster-update",
+            user_agent="muenster-update (+https://muenster-update.de/)",
             timeout=10,
             adapter_factory=URLLibAdapter,
         ).geocode,
@@ -131,9 +137,17 @@ class DatabaseExportPipeline:
         max_retries=0,
         swallow_exceptions=False,
     )
-    # Set once Nominatim fails, e.g. because it is rate limited or down, to
-    # not ask it again in the same crawl
+    # Stop only for the rest of this spider if Nominatim blocks us or asks us
+    # to slow down. Transient errors are retried for the next location.
     geocoding_stopped = False
+    stop_geocoding_errors = (
+        GeocoderAuthenticationFailure,
+        GeocoderInsufficientPrivileges,
+        GeocoderQuotaExceeded,
+    )
+
+    def __init__(self):
+        self.geocoding_stopped = False
 
     @sync_to_async
     def _save_item(self, item):
@@ -151,11 +165,15 @@ class DatabaseExportPipeline:
             # check if location is in DB. if not, geocode and add.
             try:
                 location_description = item["location"]
-                values["location"] = Location.objects.get(description=location_description)
-                if values["location"].lat is None and lat is not None:
-                    values["location"].lat, values["location"].lon = lat, lon
-                    values["location"].geometry_source = item["source"]
-                    values["location"].save()
+                location = Location.objects.get(description=location_description)
+                if location.lat is None:
+                    if lat is not None:
+                        location.lat, location.lon = lat, lon
+                        location.geometry_source = item["source"]
+                        location.save()
+                    else:
+                        location = self.geocode_location(location_description, location)
+                values["location"] = location
             except Location.DoesNotExist:
                 if lat is not None and lon is not None:
                     values["location"], _ = Location.objects.get_or_create(
@@ -183,36 +201,38 @@ class DatabaseExportPipeline:
             event.save()
         return item
 
-    def geocode_location(self, description):
-        # A location that could not be geocoded is saved without coordinates
-        # anyway, so it is not geocoded again in every crawl
-        location = None
-        if not DatabaseExportPipeline.geocoding_stopped:
+    def geocode_location(self, description, location=None):
+        # Locations without coordinates are retried when a later crawl sees
+        # them again, unless Nominatim blocked us during this spider.
+        result = None
+        if not self.geocoding_stopped:
             logger.debug(f"Geocoding description {description}...")
             try:
-                location = self.geocode(
+                result = self.geocode(
                     query=description,
                     viewbox=[Point(51.8375, 7.471), Point(52.061, 7.775)],
                 )
             except GeocoderQueryError as e:
                 # Only this query failed
                 logger.warning("Geocoding %s failed: %s", description, e)
-            except GeocoderServiceError as e:
+            except self.stop_geocoding_errors as e:
                 logger.warning(
-                    "Geocoding %s failed, stopping geocoding: %s",
+                    "Geocoding %s failed, stopping geocoding for this spider: %s",
                     description,
                     e,
                 )
-                DatabaseExportPipeline.geocoding_stopped = True
-        if location:
+                self.geocoding_stopped = True
+            except GeocoderServiceError as e:
+                logger.warning("Geocoding %s failed, will retry later: %s", description, e)
+        if location is None:
+            location, _ = Location.objects.get_or_create(description=description)
+        if result:
             # write location to database
-            return Location.objects.get_or_create(
-                description=description,
-                geometry_source="Nominatim",
-                lat=location.latitude,
-                lon=location.longitude,
-            )[0]
-        return Location.objects.get_or_create(description=description)[0]
+            location.lat = result.latitude
+            location.lon = result.longitude
+            location.geometry_source = "Nominatim"
+            location.save()
+        return location
 
     async def process_item(self, item, spider=None):
         return await self._save_item(item)

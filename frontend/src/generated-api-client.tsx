@@ -168,21 +168,21 @@ export type ListEventsResponse = {
 
 export interface ListEventsQueryParams {
   /**
-   * A page number within the paginated result set.
+   * Eine Seitenzahl in der paginierten Ergebnismenge.
    */
   page?: number;
   /**
-   * Number of results to return per page.
+   * Anzahl der pro Seite zurückzugebenden Ergebnisse.
    */
   limit?: number;
   /**
    * Location ID to filter events for
    */
-  location?: string;
+  location?: number;
   /**
    * Organizer ID to filter events for
    */
-  organizer?: string;
+  organizer?: number;
   /**
    * Earliest event start date
    */
@@ -308,11 +308,11 @@ export interface RetrieveEventQueryParams {
   /**
    * Location ID to filter events for
    */
-  location?: string;
+  location?: number;
   /**
    * Organizer ID to filter events for
    */
-  organizer?: string;
+  organizer?: number;
   /**
    * Earliest event start date
    */
@@ -325,7 +325,7 @@ export interface RetrieveEventQueryParams {
 
 export interface RetrieveEventPathParams {
   /**
-   * A unique integer value identifying this event.
+   * Ein eindeutiger Ganzzahl-Wert, der event identifiziert.
    */
   id: string;
 }
@@ -451,11 +451,11 @@ export type ListEventSourcesResponse = {
 
 export interface ListEventSourcesQueryParams {
   /**
-   * A page number within the paginated result set.
+   * Eine Seitenzahl in der paginierten Ergebnismenge.
    */
   page?: number;
   /**
-   * Number of results to return per page.
+   * Anzahl der pro Seite zurückzugebenden Ergebnisse.
    */
   limit?: number;
 }
@@ -541,7 +541,7 @@ export const useListEventSources = (props: UseListEventSourcesProps) =>
 
 export interface RetrieveEventSourcePathParams {
   /**
-   * A unique integer value identifying this event source.
+   * Ein eindeutiger Ganzzahl-Wert, der event source identifiziert.
    */
   id: string;
 }
@@ -642,11 +642,11 @@ export type ListLocationsResponse = {
 
 export interface ListLocationsQueryParams {
   /**
-   * A page number within the paginated result set.
+   * Eine Seitenzahl in der paginierten Ergebnismenge.
    */
   page?: number;
   /**
-   * Number of results to return per page.
+   * Anzahl der pro Seite zurückzugebenden Ergebnisse.
    */
   limit?: number;
 }
@@ -738,7 +738,7 @@ export const useListLocations = (props: UseListLocationsProps) =>
 
 export interface RetrieveLocationPathParams {
   /**
-   * A unique integer value identifying this location.
+   * Ein eindeutiger Ganzzahl-Wert, der location identifiziert.
    */
   id: string;
 }
@@ -842,11 +842,11 @@ export type ListOrganizersResponse = {
 
 export interface ListOrganizersQueryParams {
   /**
-   * A page number within the paginated result set.
+   * Eine Seitenzahl in der paginierten Ergebnismenge.
    */
   page?: number;
   /**
-   * Number of results to return per page.
+   * Anzahl der pro Seite zurückzugebenden Ergebnisse.
    */
   limit?: number;
 }
@@ -938,7 +938,7 @@ export const useListOrganizers = (props: UseListOrganizersProps) =>
 
 export interface RetrieveOrganizerPathParams {
   /**
-   * A unique integer value identifying this organizer.
+   * Ein eindeutiger Ganzzahl-Wert, der organizer identifiziert.
    */
   id: string;
 }
@@ -1042,11 +1042,11 @@ export type ListScrapeRunsResponse = {
 
 export interface ListScrapeRunsQueryParams {
   /**
-   * A page number within the paginated result set.
+   * Eine Seitenzahl in der paginierten Ergebnismenge.
    */
   page?: number;
   /**
-   * Number of results to return per page.
+   * Anzahl der pro Seite zurückzugebenden Ergebnisse.
    */
   limit?: number;
 }
@@ -1134,7 +1134,7 @@ export const useListScrapeRuns = (props: UseListScrapeRunsProps) =>
 
 export interface RetrieveScrapeRunPathParams {
   /**
-   * A unique integer value identifying this scrape run.
+   * Ein eindeutiger Ganzzahl-Wert, der scrape run identifiziert.
    */
   id: string;
 }

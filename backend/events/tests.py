@@ -4,13 +4,18 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
 from django.db import DatabaseError
+from django.http import Http404
 from django.middleware.csrf import CsrfViewMiddleware
 from django.test import RequestFactory, SimpleTestCase
+from django_filters import filters
+from rest_framework import exceptions
 from rest_framework.test import APIRequestFactory
 
 from scraping.models import ScrapeRun
 
 from . import links
+from .exceptions import exception_handler
+from .schema import CamelizingAutoSchema
 from .views import ScrapeRunsViewSet, pending_migrations
 
 EVENT_URL = "https://www.muenster.de/veranstaltungen/?id=1&lang=de"
@@ -95,6 +100,39 @@ class OpenAPISchemaTests(SimpleTestCase):
         self.assertIn("/scrapes", schema["paths"])
         scrape_run = schema["components"]["schemas"]["ScrapeRun"]
         self.assertIn("durationSeconds", scrape_run["properties"])
+
+    def test_event_filters_have_typed_parameters(self):
+        schema = self.client.get("/openapi.json").json()
+        parameters = {p["name"]: p for p in schema["paths"]["/events"]["get"]["parameters"]}
+
+        self.assertEqual(parameters["location"]["schema"], {"type": "integer"})
+        self.assertEqual(parameters["organizer"]["schema"], {"type": "integer"})
+        self.assertEqual(parameters["minDate"]["schema"], {"type": "string", "format": "date"})
+        self.assertEqual(parameters["maxDate"]["schema"], {"type": "string", "format": "date"})
+        self.assertEqual(parameters["location"]["description"], "Location ID to filter events for")
+
+    def test_builtin_parameter_descriptions_use_the_default_language(self):
+        schema = self.client.get("/openapi.json").json()
+        parameters = {p["name"]: p for p in schema["paths"]["/events"]["get"]["parameters"]}
+
+        self.assertEqual(parameters["page"]["description"], "Eine Seitenzahl in der paginierten Ergebnismenge.")
+
+    def test_choice_filters_include_their_enum(self):
+        filter_ = filters.ChoiceFilter(choices=(("a", "A"), ("b", "B")))
+
+        self.assertEqual(
+            CamelizingAutoSchema.filter_schema(filter_),
+            {"type": "string", "enum": ["a", "b"]},
+        )
+
+
+class ExceptionHandlerTests(SimpleTestCase):
+    def test_http404_uses_the_translated_drf_not_found_response(self):
+        response = exception_handler(Http404("raw message"), {})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.data, {"detail": exceptions.NotFound().detail})
+        self.assertNotEqual(response.data["detail"], "raw message")
 
 
 class ScrapeRunsApiTests(SimpleTestCase):

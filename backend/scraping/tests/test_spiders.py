@@ -2,12 +2,18 @@ import asyncio
 import json
 import os
 import unittest
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, unquote
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import SimpleTestCase
+
+from geopy.exc import GeocoderQueryError, GeocoderRateLimited, GeocoderTimedOut
 
 from scrapy import signals
 from scrapy.exceptions import CloseSpider, DropItem
@@ -15,6 +21,7 @@ from scrapy.http import Request, TextResponse, XmlResponse
 from scrapy.settings import Settings
 from scrapy.spiderloader import SpiderLoader
 
+from events.models import Event, EventSource, Location, Organizer
 from scraping.models import ScrapeRun
 from scraping.spiders import (
     DatabaseExportPipeline,
@@ -35,6 +42,7 @@ from scraping.spiders.muensterland_ev import MuensterlandEvSpider
 from scraping.spiders.stadt_muenster_veranstaltungskalender import (
     StadtMuensterKalenderSpider,
 )
+from scraping.spiders.tribe import TIME_ZONE as TRIBE_TIME_ZONE
 from scraping.spiders.tribe import TribeEventsSpider
 from scraping.spiders.tribe.hafenkaeserei import HafenkaesereiSpider
 from scraping.spiders.tribe.hotjazzclub import HotJazzClubSpider
@@ -139,6 +147,10 @@ class SpiderDiscoveryTests(unittest.TestCase):
         )
         self.assertEqual(len(names), len(set(names)))
 
+    def test_crawl_rejects_unknown_spiders(self):
+        with self.assertRaisesRegex(CommandError, "Unknown spider: missing"):
+            call_command("crawl", "missing")
+
 
 class SpiderConfigurationTests(unittest.TestCase):
     def setUp(self):
@@ -154,7 +166,7 @@ class SpiderConfigurationTests(unittest.TestCase):
                 self.assertEqual(start_requests(spider)[0].url, spider.ics_url)
 
     def test_tribe_spiders_use_their_base_url_and_date_range(self):
-        today = date.today()
+        today = datetime.now(TRIBE_TIME_ZONE).date()
         for name in self.loader.list():
             spider_class = self.loader.load(name)
             if not issubclass(spider_class, TribeEventsSpider):
@@ -167,6 +179,18 @@ class SpiderConfigurationTests(unittest.TestCase):
                 self.assertEqual(query["start_date"], [today.isoformat()])
                 self.assertEqual(query["end_date"], [(today + timedelta(days=spider.days_ahead)).isoformat()])
                 self.assertEqual(query["per_page"], ["50"])
+
+    def test_tribe_start_uses_the_berlin_date(self):
+        utc_now = datetime(2026, 12, 31, 23, 30, tzinfo=timezone.utc)
+        berlin_now = utc_now.astimezone(TRIBE_TIME_ZONE)
+
+        with patch("scraping.spiders.tribe.datetime") as tribe_datetime:
+            tribe_datetime.now.return_value = berlin_now
+            request = start_requests(HafenkaesereiSpider())[0]
+
+        tribe_datetime.now.assert_called_once_with(TRIBE_TIME_ZONE)
+        query = parse_qs(request.url.split("?", 1)[1])
+        self.assertEqual(query["start_date"], [berlin_now.date().isoformat()])
 
     def test_every_spider_has_source_defaults(self):
         for name in self.loader.list():
@@ -379,6 +403,174 @@ class DatabaseExportPipelineTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(result, item)
         save_item.assert_called_once_with(item)
+
+
+class DatabaseExportPipelineSaveTests(SimpleTestCase):
+    def setUp(self):
+        self.pipeline = DatabaseExportPipeline()
+        self.location_manager = MagicMock()
+        self.event_manager = MagicMock()
+        self.source_manager = MagicMock()
+        self.organizer_manager = MagicMock()
+        self.saved_events = []
+        self.created_locations = []
+
+        def save_event(event, *args, **kwargs):
+            self.saved_events.append(event)
+
+        self.event_save_patcher = patch.object(Event, "save", save_event)
+        patches = (
+            patch.object(Location, "objects", self.location_manager),
+            patch.object(Event, "objects", self.event_manager),
+            patch.object(EventSource, "objects", self.source_manager),
+            patch.object(Organizer, "objects", self.organizer_manager),
+            patch.object(Location, "save"),
+            patch("scraping.spiders.transaction.atomic"),
+        )
+        self.event_save_patcher.start()
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(self.event_save_patcher.stop)
+        self.event_manager.get.side_effect = getattr(Event, "DoesNotExist")
+        self.source_manager.get_or_create.return_value = (EventSource(name="Test source"), True)
+        self.location_manager.get_or_create.side_effect = self.get_or_create_location
+
+    def get_or_create_location(self, **kwargs):
+        location = Location(**kwargs)
+        self.created_locations.append(location)
+        return location, True
+
+    def item(self, **overrides):
+        item = {
+            "source": "Test source",
+            "source_event_id": "event-1",
+            "name": "Event",
+            "start_date": date(2026, 1, 1),
+            "location": "Venue",
+            "lat": None,
+            "lon": None,
+            "organizer": None,
+        }
+        item.update(overrides)
+        return item
+
+    def location(self):
+        return Location(description="Venue")
+
+    def saved_event(self):
+        return self.saved_events[-1]
+
+    def test_drops_items_without_location(self):
+        with self.assertRaisesMessage(DropItem, "Event without location"):
+            self.pipeline.save_item(self.item(location=""))
+
+    def test_backfills_missing_coordinates_from_the_source(self):
+        location = self.location()
+        self.location_manager.get.return_value = location
+
+        self.pipeline.save_item(self.item(lat=51.96, lon=7.62))
+
+        self.assertEqual((location.lat, location.lon), (51.96, 7.62))
+        self.assertEqual(location.geometry_source, "Test source")
+        self.assertIs(self.saved_event().location, location)
+
+    def test_creates_locations_with_source_coordinates_without_geocoding(self):
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+
+        with patch.object(self.pipeline, "geocode") as geocode:
+            self.pipeline.save_item(self.item(lat=51.96, lon=7.62))
+
+        geocode.assert_not_called()
+        location = self.created_locations[0]
+        self.assertEqual((location.lat, location.lon), (51.96, 7.62))
+        self.assertEqual(location.geometry_source, "Test source")
+
+    def test_geocodes_new_locations(self):
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+        result = SimpleNamespace(latitude=51.96, longitude=7.62)
+
+        with patch.object(self.pipeline, "geocode", return_value=result) as geocode:
+            self.pipeline.save_item(self.item())
+
+        geocode.assert_called_once()
+        location = self.created_locations[0]
+        self.assertEqual((location.lat, location.lon), (51.96, 7.62))
+        self.assertEqual(location.geometry_source, "Nominatim")
+
+    def test_retries_existing_locations_without_coordinates(self):
+        location = self.location()
+        self.location_manager.get.return_value = location
+        result = SimpleNamespace(latitude=51.96, longitude=7.62)
+
+        with patch.object(self.pipeline, "geocode", return_value=result) as geocode:
+            self.pipeline.save_item(self.item())
+
+        geocode.assert_called_once()
+        self.assertEqual((location.lat, location.lon), (51.96, 7.62))
+        self.assertEqual(location.geometry_source, "Nominatim")
+
+    def test_query_errors_are_not_sticky(self):
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+
+        with patch.object(self.pipeline, "geocode", side_effect=GeocoderQueryError("bad")):
+            self.pipeline.save_item(self.item())
+
+        self.assertIsNone(self.created_locations[0].lat)
+        self.assertFalse(self.pipeline.geocoding_stopped)
+
+    def test_transient_service_errors_are_retried_for_the_next_location(self):
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+        result = SimpleNamespace(latitude=51.96, longitude=7.62)
+
+        with patch.object(
+            self.pipeline,
+            "geocode",
+            side_effect=[GeocoderTimedOut("timeout"), result],
+        ) as geocode:
+            self.pipeline.save_item(self.item(location="First venue"))
+            self.pipeline.save_item(self.item(source_event_id="event-2", location="Second venue"))
+
+        self.assertEqual(geocode.call_count, 2)
+        self.assertFalse(self.pipeline.geocoding_stopped)
+        self.assertIsNone(self.created_locations[0].lat)
+        self.assertEqual(self.created_locations[1].lat, 51.96)
+
+    def test_rate_limits_stop_geocoding_for_the_rest_of_the_spider(self):
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+
+        with patch.object(
+            self.pipeline,
+            "geocode",
+            side_effect=GeocoderRateLimited("slow down"),
+        ) as geocode:
+            self.pipeline.save_item(self.item(location="First venue"))
+            self.pipeline.save_item(self.item(source_event_id="event-2", location="Second venue"))
+
+        self.assertEqual(geocode.call_count, 1)
+        self.assertTrue(self.pipeline.geocoding_stopped)
+        self.assertIsNone(self.created_locations[0].lat)
+        self.assertIsNone(self.created_locations[1].lat)
+
+    def test_dirty_visible_field_is_preserved(self):
+        location = Location(description="Venue", lat=51.96, lon=7.62, geometry_source="Test source")
+        self.location_manager.get.return_value = location
+        event = Event(
+            source=EventSource(name="Test source"),
+            source_event_id="event-1",
+            name="Event",
+            start_date=date(2026, 1, 1),
+            location=location,
+            visible=False,
+            dirty_fields=["visible"],
+        )
+        self.event_manager.get.side_effect = None
+        self.event_manager.get.return_value = event
+
+        self.pipeline.save_item(self.item(name="Updated", lat=51.96, lon=7.62, visible=True))
+
+        self.assertFalse(event.visible)
+        self.assertEqual(event.name, "Updated")
 
 
 class K3SpiderTests(unittest.TestCase):
@@ -639,19 +831,27 @@ class TribeEventsSpiderTests(unittest.TestCase):
         self.assertEqual(len(items), 2)
         self.assertEqual(items[1].url, "https://hafenkaeserei.de/wp-json/tribe/events/v1/events?page=2")
 
-    def test_parse_event_handles_all_day_events(self):
-        event = HafenkaesereiSpider().parse_event(
-            self.event(
-                all_day=True,
-                start_date="2026-12-10 04:00:00",
-                end_date="2026-12-11 04:00:00",
-            )
+    def test_parse_event_handles_realistic_all_day_events(self):
+        cases = (
+            ("2026-01-09 00:00:00", "2026-01-09 23:59:59", date(2026, 1, 9)),
+            ("2026-01-09 00:00:00", "2026-01-11 23:59:59", date(2026, 1, 11)),
+            ("2026-01-09 04:00:00", "2026-01-10 03:59:59", date(2026, 1, 9)),
         )
 
-        self.assertEqual(event["start_date"], date(2026, 12, 10))
-        self.assertIsNone(event["start_time"])
-        self.assertEqual(event["end_date"], date(2026, 12, 11))
-        self.assertIsNone(event["end_time"])
+        for start, end, expected_end in cases:
+            with self.subTest(start=start, end=end):
+                event = HafenkaesereiSpider().parse_event(
+                    self.event(
+                        all_day=True,
+                        start_date=start,
+                        end_date=end,
+                    )
+                )
+
+                self.assertEqual(event["start_date"], date(2026, 1, 9))
+                self.assertIsNone(event["start_time"])
+                self.assertEqual(event["end_date"], expected_end)
+                self.assertIsNone(event["end_time"])
 
     def test_parse_event_moves_end_after_midnight_to_next_day(self):
         event = HafenkaesereiSpider().parse_event(
