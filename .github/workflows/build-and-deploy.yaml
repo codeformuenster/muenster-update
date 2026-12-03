@@ -50,8 +50,8 @@ jobs:
 
       - name: Lint and type-check backend
         run: |
-          uv run --frozen flake8
-          uv run --frozen black --check .
+          uv run --frozen ruff check
+          uv run --frozen ruff format --check
           uv run --frozen ty check
 
       - name: Check Django project and run tests

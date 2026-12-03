@@ -100,8 +100,8 @@ CI uses Python 3.15 and uv. From `backend/`:
 
 ```bash
 uv sync --frozen
-uv run flake8
-uv run black --check .
+uv run ruff check
+uv run ruff format --check
 uv run ty check     # uses ty-baseline.json for pre-existing errors
 DJANGO_SECRET_KEY=ci-test-only DB_HOST=127.0.0.1 DB_PORT=5432 \
 DB_NAME=mj DB_USER=mj DB_PASSWORD=mj \
@@ -113,6 +113,8 @@ DJANGO_SECRET_KEY=ci-test-only DB_HOST=127.0.0.1 DB_PORT=5432 \
 DB_NAME=mj DB_USER=mj DB_PASSWORD=mj \
 uv run python manage.py test events scraping
 ```
+
+Install the Git hooks once with `prek install` (or `pre-commit install` if using pre-commit directly).
 
 `uv run ty check` fails only on type errors not already recorded in
 `backend/ty-baseline.json`. After fixing existing errors, refresh the baseline

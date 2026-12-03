@@ -1,20 +1,17 @@
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from scrapy.crawler import CrawlerProcess
 from scrapy.settings import Settings
 from scrapy.spiderloader import SpiderLoader
 
 
 class Command(BaseCommand):
-
     help = "Crawl events and populate database"
 
     def add_arguments(self, parser):
         parser.add_argument(
             "spider",
             nargs="*",
-            help=(
-                "Name(s) of spider(s) to run. Will run all spiders if missing."
-            ),
+            help=("Name(s) of spider(s) to run. Will run all spiders if missing."),
         )
 
     def handle(self, *args, **options):
@@ -32,3 +29,5 @@ class Command(BaseCommand):
         for spider_name in spiders:
             process.crawl(spider_loader.load(spider_name))
         process.start()
+        if process.bootstrap_failed:
+            raise CommandError("At least one spider failed to start")

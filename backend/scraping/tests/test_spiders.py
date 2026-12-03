@@ -37,17 +37,10 @@ from scraping.spiders.stadt_muenster_veranstaltungskalender import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
-K3_URL = (
-    "http://download.k3.de/OpenData/"
-    "Open_Data_Veranstaltungen_von_k3_stadtfuehrungen_FMPXMLRESULT.xml"
-)
-STADT_URL = (
-    "https://www.muenster.de/veranstaltungskalender/scripts/frontend/"
-    "suche.php"
-)
+K3_URL = "http://download.k3.de/OpenData/Open_Data_Veranstaltungen_von_k3_stadtfuehrungen_FMPXMLRESULT.xml"
+STADT_URL = "https://www.muenster.de/veranstaltungskalender/scripts/frontend/suche.php"
 DETAIL_URL = (
-    "http://www.muenster.de/veranstaltungskalender/scripts/frontend/mm2/"
-    "top-veranstaltung.php?id=11150&guestID=101"
+    "http://www.muenster.de/veranstaltungskalender/scripts/frontend/mm2/top-veranstaltung.php?id=11150&guestID=101"
 )
 
 ICS_SNAPSHOTS = (
@@ -115,9 +108,7 @@ def html_response(name, url, request=None):
 
 class SpiderDiscoveryTests(unittest.TestCase):
     def test_all_spiders_are_discoverable_once(self):
-        loader = SpiderLoader(
-            Settings({"SPIDER_MODULES": ["scraping.spiders"]})
-        )
+        loader = SpiderLoader(Settings({"SPIDER_MODULES": ["scraping.spiders"]}))
         names = loader.list()
         self.assertEqual(
             set(names),
@@ -150,9 +141,7 @@ class EventSpiderTests(unittest.TestCase):
         )
 
     def test_all_spiders_yield_start_requests(self):
-        loader = SpiderLoader(
-            Settings({"SPIDER_MODULES": ["scraping.spiders"]})
-        )
+        loader = SpiderLoader(Settings({"SPIDER_MODULES": ["scraping.spiders"]}))
         credentials = {
             "MUENSTERLAND_API_TOKEN": "token",
             "DATENPORTAL_USER": "user",
@@ -164,12 +153,7 @@ class EventSpiderTests(unittest.TestCase):
                     spider = loader.load(name)()
                     requests = asyncio.run(collect_async(spider.start()))
                     self.assertTrue(requests)
-                    self.assertTrue(
-                        all(
-                            isinstance(request, Request)
-                            for request in requests
-                        )
-                    )
+                    self.assertTrue(all(isinstance(request, Request) for request in requests))
 
 
 class ScrapeMetricsTests(unittest.TestCase):
@@ -221,9 +205,7 @@ class ScrapeRunRecordingTests(unittest.IsolatedAsyncioTestCase):
         spider.name = "k3"
         run = ScrapeRun(scraper="k3")
 
-        with patch.object(
-            ScrapeRun.objects, "create", return_value=run
-        ) as create:
+        with patch.object(ScrapeRun.objects, "create", return_value=run) as create:
             await spider._record_run_started(spider)
 
         create.assert_called_once_with(
@@ -269,9 +251,7 @@ class ScrapeRunRecordingTests(unittest.IsolatedAsyncioTestCase):
         spider.scrape_run = run
         spider.crawler = SimpleNamespace(stats=stats)
 
-        await spider._record_run_finished(
-            spider, "closespider_errorcount", "boom"
-        )
+        await spider._record_run_finished(spider, "closespider_errorcount", "boom")
 
         self.assertEqual(run.status, ScrapeRun.Status.FAILED)
         self.assertEqual(run.finish_reason, "closespider_errorcount")
@@ -282,18 +262,14 @@ class ScrapeRunRecordingTests(unittest.IsolatedAsyncioTestCase):
 class PipelineTests(unittest.TestCase):
     def test_defaults_only_fill_missing_values(self):
         item = {"source": "custom"}
-        spider = SimpleNamespace(
-            defaults={"source": "default", "source_license": "CC BY 4.0"}
-        )
+        spider = SimpleNamespace(defaults={"source": "default", "source_license": "CC BY 4.0"})
         self.assertEqual(
             SpiderDefaultsPipeline().process_item(item, spider),
             {"source": "custom", "source_license": "CC BY 4.0"},
         )
 
     def test_defaults_uses_crawler_spider_without_spider_arg(self):
-        crawler = SimpleNamespace(
-            spider=SimpleNamespace(defaults={"source": "default"})
-        )
+        crawler = SimpleNamespace(spider=SimpleNamespace(defaults={"source": "default"}))
         pipeline = SpiderDefaultsPipeline.from_crawler(crawler)
 
         self.assertEqual(pipeline.process_item({}), {"source": "default"})
@@ -306,18 +282,14 @@ class PipelineTests(unittest.TestCase):
 
     def test_unexpected_html_in_plain_field_drops_item(self):
         with self.assertRaises(DropItem):
-            SanitizeHTMLPipeline().process_item(
-                {"name": "<b>bad</b>"}, object()
-            )
+            SanitizeHTMLPipeline().process_item({"name": "<b>bad</b>"}, object())
 
 
 class DatabaseExportPipelineTests(unittest.IsolatedAsyncioTestCase):
     async def test_process_item_awaits_sync_save(self):
         pipeline = DatabaseExportPipeline()
         item = {"source_event_id": "1"}
-        with patch.object(
-            pipeline, "_save_item", return_value=item
-        ) as save_item:
+        with patch.object(pipeline, "_save_item", return_value=item) as save_item:
             result = await pipeline.process_item(item)
 
         self.assertIs(result, item)
@@ -357,9 +329,7 @@ class MuensterlandSpiderTests(unittest.TestCase):
                 list(MuensterlandSpider().start_requests())
 
     def test_parses_events_and_fills_missing_end_date(self):
-        events = list(
-            MuensterlandSpider().parse(json_response("digitalhub_events.json"))
-        )
+        events = list(MuensterlandSpider().parse(json_response("digitalhub_events.json")))
         self.assertEqual(
             [event["source_event_id"] for event in events],
             ["2507", "2506", "2508"],
@@ -384,19 +354,13 @@ class MuensterlandEvSpiderTests(unittest.TestCase):
             {"DATENPORTAL_USER": "user", "DATENPORTAL_PASSWORD": "secret"},
         ):
             request = next(MuensterlandEvSpider().start_requests())
-        self.assertTrue(
-            request.url.startswith(
-                "https://www.datenportal-muensterland.de/api/v1/events?"
-            )
-        )
+        self.assertTrue(request.url.startswith("https://www.datenportal-muensterland.de/api/v1/events?"))
         query = parse_qs(request.url.split("?", 1)[1])
         today = date.today().strftime("%Y-%m-%d")
         self.assertEqual(unquote(query["filter[starts_after]"][0]), today)
         self.assertEqual(query["sort"], ["events.start_datetime"])
         self.assertEqual(query["page[size]"], ["200"])
-        self.assertTrue(
-            request.headers["Authorization"].decode().startswith("Basic ")
-        )
+        self.assertTrue(request.headers["Authorization"].decode().startswith("Basic "))
 
     @unittest.skipUnless(
         (FIXTURES / "datenportal_events.json").exists(),
@@ -423,12 +387,8 @@ class MuensterlandEvSpiderTests(unittest.TestCase):
         self.assertEqual(event["name"], raw["name"])
         self.assertEqual(event["description"], raw["description_text"])
         self.assertEqual(event["url"], raw["external_link"])
-        self.assertEqual(
-            event["start_date"], raw["start_datetime"].split("T")[0]
-        )
-        self.assertEqual(
-            event["start_time"], raw["start_datetime"].split("T")[1]
-        )
+        self.assertEqual(event["start_date"], raw["start_datetime"].split("T")[0])
+        self.assertEqual(event["start_time"], raw["start_datetime"].split("T")[1])
         self.assertEqual(event["end_date"], raw["end_datetime"].split("T")[0])
         self.assertEqual(event["end_time"], raw["end_datetime"].split("T")[1])
         self.assertEqual(event["location"], address)
@@ -438,11 +398,7 @@ class MuensterlandEvSpiderTests(unittest.TestCase):
         )
         self.assertEqual(
             event["organizer"],
-            (
-                raw["event_organizers"][0]["name"]
-                if raw.get("event_organizers")
-                else None
-            ),
+            (raw["event_organizers"][0]["name"] if raw.get("event_organizers") else None),
         )
 
 
@@ -459,25 +415,18 @@ class StadtMuensterKalenderSpiderTests(unittest.TestCase):
         self.assertEqual(request.method, "POST")
         self.assertEqual(
             request.url,
-            "https://www.muenster.de/veranstaltungskalender/scripts/"
-            "frontend/sucheVerarbeiten.php",
+            "https://www.muenster.de/veranstaltungskalender/scripts/frontend/sucheVerarbeiten.php",
         )
         data = {k: v[0] for k, v in parse_qs(request.body.decode()).items()}
         self.assertEqual(data["zeitraum"], "heute")
-        self.assertEqual(
-            data["datum_von"], datetime.now().strftime("%d.%m.%Y")
-        )
+        self.assertEqual(data["datum_von"], datetime.now().strftime("%d.%m.%Y"))
         self.assertEqual(data["volltextsuche-verknuepfung"], "und")
         self.assertEqual(data["zielgruppe"], "alle")
         self.assertEqual(data["submit"], "Suchen")
 
     def test_parse_eventlist_follows_detail_links(self):
-        response = html_response(
-            "stadt_results.html", "http://example.test/results.html"
-        )
-        requests = list(
-            StadtMuensterKalenderSpider().parse_eventlist(response)
-        )
+        response = html_response("stadt_results.html", "http://example.test/results.html")
+        requests = list(StadtMuensterKalenderSpider().parse_eventlist(response))
         self.assertEqual(len(requests), 1)
         self.assertTrue(requests[0].url.endswith("id=11150&guestID=101"))
 
@@ -512,9 +461,7 @@ class ICalendarSpiderTests(unittest.TestCase):
     def test_parses_real_calendar_snapshots(self):
         for spider_class, filename, needle, start in ICS_SNAPSHOTS:
             with self.subTest(spider=spider_class.name):
-                response = TextResponse(
-                    "http://example.test/events.ics", body=fixture(filename)
-                )
+                response = TextResponse("http://example.test/events.ics", body=fixture(filename))
                 events = list(spider_class().parse(response))
                 self.assertTrue(events)
                 event = events[0]

@@ -31,16 +31,12 @@ class ExternalLinkTests(SimpleTestCase):
         self.assertEqual(response["Referrer-Policy"], "no-referrer")
 
     def test_unsigned_url_is_rejected(self):
-        response = self.client.get(
-            "/external/", {"url": "https://spam.example/"}
-        )
+        response = self.client.get("/external/", {"url": "https://spam.example/"})
         self.assertEqual(response.status_code, 403)
 
     def test_signature_of_other_url_is_rejected(self):
         sig = links.sign(EVENT_URL)
-        response = self.client.get(
-            "/external/", {"url": "https://spam.example/", "sig": sig}
-        )
+        response = self.client.get("/external/", {"url": "https://spam.example/", "sig": sig})
         self.assertEqual(response.status_code, 403)
 
     def test_unusable_urls_get_no_link(self):
@@ -116,9 +112,7 @@ class ScrapeRunsApiTests(SimpleTestCase):
             http_error_count=1,
         )
 
-        with patch.object(
-            ScrapeRun.objects, "latest_per_scraper", return_value=[run]
-        ):
+        with patch.object(ScrapeRun.objects, "latest_per_scraper", return_value=[run]):
             request = APIRequestFactory().get("/scrapes")
             response = ScrapeRunsViewSet.as_view({"get": "list"})(request)
 
@@ -147,9 +141,7 @@ class PendingMigrationTests(SimpleTestCase):
             patch("events.views.MigrationRecorder") as recorder,
         ):
             loader.return_value.graph = graph
-            recorder.return_value.applied_migrations.return_value = {
-                ("events", "0001_initial"): "2026-01-01 00:00:00"
-            }
+            recorder.return_value.applied_migrations.return_value = {("events", "0001_initial"): "2026-01-01 00:00:00"}
 
             self.assertEqual(pending_migrations(), {("events", "0002_second")})
 
@@ -164,17 +156,11 @@ class CsrfOriginTests(SimpleTestCase):
         )
 
     def test_same_https_origin_is_accepted(self):
-        self.assertTrue(
-            CsrfViewMiddleware(lambda request: None)._origin_verified(
-                self._request("https://testserver")
-            )
-        )
+        self.assertTrue(CsrfViewMiddleware(lambda request: None)._origin_verified(self._request("https://testserver")))
 
     def test_foreign_origin_is_rejected(self):
         self.assertFalse(
-            CsrfViewMiddleware(lambda request: None)._origin_verified(
-                self._request("https://evil.example")
-            )
+            CsrfViewMiddleware(lambda request: None)._origin_verified(self._request("https://evil.example"))
         )
 
 
@@ -183,12 +169,7 @@ class SettingsTests(SimpleTestCase):
         self.assertNotIn("https://localhost", settings.CSRF_TRUSTED_ORIGINS)
 
     def test_trusted_csrf_origins_include_a_scheme(self):
-        self.assertTrue(
-            all(
-                origin.startswith("https://")
-                for origin in settings.CSRF_TRUSTED_ORIGINS
-            )
-        )
+        self.assertTrue(all(origin.startswith("https://") for origin in settings.CSRF_TRUSTED_ORIGINS))
 
     def test_proxy_tls_header_is_enabled(self):
         self.assertEqual(

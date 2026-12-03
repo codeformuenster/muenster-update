@@ -4,14 +4,8 @@ from django.db.models import OuterRef, Subquery
 
 class ScrapeRunQuerySet(models.QuerySet):
     def latest_per_scraper(self):
-        latest = (
-            self.filter(scraper=OuterRef("scraper"))
-            .order_by("-started_at", "-id")
-            .values("id")[:1]
-        )
-        return self.filter(id__in=Subquery(latest)).order_by(
-            "scraper", "-started_at"
-        )
+        latest = self.filter(scraper=OuterRef("scraper")).order_by("-started_at", "-id").values("id")[:1]
+        return self.filter(id__in=Subquery(latest)).order_by("scraper", "-started_at")
 
 
 class ScrapeRun(models.Model):
