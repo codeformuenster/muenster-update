@@ -22,5 +22,8 @@ export const makeAppRouteLink: (date?: string) => string = (date) => {
 };
 
 export const infoRootRoute = "/info/";
+export const infoParentRoute = `${infoRootRoute}/*`;
+export const infoIndexChildRoute = "/";
 
 export const apiInfoRoute = `${infoRootRoute}api/`;
+export const apiInfoChildRoute = "api/";
