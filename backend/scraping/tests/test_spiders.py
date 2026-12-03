@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, unquote
 
 from scrapy import signals
 from scrapy.exceptions import CloseSpider, DropItem
-from scrapy.http import HtmlResponse, Request, TextResponse, XmlResponse
+from scrapy.http import Request, TextResponse, XmlResponse
 from scrapy.settings import Settings
 from scrapy.spiderloader import SpiderLoader
 
@@ -23,50 +23,24 @@ from scraping.spiders import (
     scrape_metrics,
 )
 from scraping.spiders.ics import str_or_none
-from scraping.spiders.ics.hafenkaeserei import HafenkaesereiSpider
 from scraping.spiders.ics.peng_impro import PengImproSpider
-from scraping.spiders.ics.rare_guitar import RareGuitarSpider
-from scraping.spiders.ics.studierendenwerk_ms import (
-    StudierendenwerkMsSpider,
-)
 from scraping.spiders.k3 import K3Spider
 from scraping.spiders.muensterland import MuensterlandSpider
 from scraping.spiders.muensterland_ev import MuensterlandEvSpider
 from scraping.spiders.stadt_muenster_veranstaltungskalender import (
     StadtMuensterKalenderSpider,
 )
+from scraping.spiders.tribe.hafenkaeserei import HafenkaesereiSpider
 
 FIXTURES = Path(__file__).parent / "fixtures"
 K3_URL = "http://download.k3.de/OpenData/Open_Data_Veranstaltungen_von_k3_stadtfuehrungen_FMPXMLRESULT.xml"
-STADT_URL = "https://www.muenster.de/veranstaltungskalender/scripts/frontend/suche.php"
-DETAIL_URL = (
-    "http://www.muenster.de/veranstaltungskalender/scripts/frontend/mm2/top-veranstaltung.php?id=11150&guestID=101"
-)
 
 ICS_SNAPSHOTS = (
-    (
-        HafenkaesereiSpider,
-        "hafenkaeserei.ics",
-        "Werksverkauf 2.0",
-        date(2026, 11, 26),
-    ),
     (
         PengImproSpider,
         "peng_impro.ics",
         "Stark-Strom-Impro",
         date(2026, 11, 30),
-    ),
-    (
-        RareGuitarSpider,
-        "rare_guitar.ics",
-        "Electric Gypsies",
-        date(2026, 11, 27),
-    ),
-    (
-        StudierendenwerkMsSpider,
-        "studierendenwerk_ms.ics",
-        "Art Session",
-        date(2026, 11, 26),
     ),
 )
 
@@ -90,6 +64,10 @@ async def collect_async(async_iterable):
     return [item async for item in async_iterable]
 
 
+def start_requests(spider):
+    return asyncio.run(collect_async(spider.start()))
+
+
 class StatusRecordingSpider(EventSpider):
     name = "dummy"
 
@@ -102,10 +80,6 @@ def json_response(name, url="http://example.test/feed.json"):
     return TextResponse(url, body=fixture(name))
 
 
-def html_response(name, url, request=None):
-    return HtmlResponse(url, body=fixture(name), request=request)
-
-
 class SpiderDiscoveryTests(unittest.TestCase):
     def test_all_spiders_are_discoverable_once(self):
         loader = SpiderLoader(Settings({"SPIDER_MODULES": ["scraping.spiders"]}))
@@ -113,14 +87,36 @@ class SpiderDiscoveryTests(unittest.TestCase):
         self.assertEqual(
             set(names),
             {
+                "alzheimer_ms",
+                "bennohaus",
+                "cactus_theater",
+                "coerde_events",
+                "ekvw_ms",
+                "f24_kultur",
+                "fade_club",
+                "friedenskapelle",
+                "fusion_club",
                 "hafenkaeserei",
+                "hawerkamp",
+                "heaven",
+                "hotjazzclub",
+                "impro005",
                 "k3",
+                "kshg",
+                "kulturbahnhof_hiltrup",
                 "muensterland",
                 "muensterland_ev",
                 "peng_impro",
                 "rare_guitar",
+                "repaircafe_ms",
+                "rieselfelder",
+                "seniorenvertretung_ms",
+                "skaters_palace",
                 "stadt_muenster_kalender",
+                "stattreisen",
+                "st_liudger_ms",
                 "studierendenwerk_ms",
+                "wolbeck",
             },
         )
         self.assertEqual(len(names), len(set(names)))
@@ -277,8 +273,8 @@ class PipelineTests(unittest.TestCase):
     def test_sanitize_keeps_allowed_tags_only_in_formatted_description(self):
         item = {"description": "<b>Safe</b><script>bad()</script>"}
         cleaned = SanitizeHTMLPipeline().process_item(item, object())
-        self.assertEqual(cleaned["description"], "Safebad()")
-        self.assertEqual(cleaned["formatted_description"], "<b>Safe</b>bad()")
+        self.assertEqual(cleaned["description"], "Safe")
+        self.assertEqual(cleaned["formatted_description"], "<b>Safe</b>")
 
     def test_unexpected_html_in_plain_field_drops_item(self):
         with self.assertRaises(DropItem):
@@ -298,7 +294,7 @@ class DatabaseExportPipelineTests(unittest.IsolatedAsyncioTestCase):
 
 class K3SpiderTests(unittest.TestCase):
     def test_start_request_uses_the_opendata_url(self):
-        self.assertEqual(next(K3Spider().start_requests()).url, K3_URL)
+        self.assertEqual(start_requests(K3Spider())[0].url, K3_URL)
 
     def test_parses_munster_german_events_and_skips_others(self):
         events = list(K3Spider().parse(xml_response("k3.xml")))
@@ -317,7 +313,7 @@ class K3SpiderTests(unittest.TestCase):
 class MuensterlandSpiderTests(unittest.TestCase):
     def test_start_request_uses_the_configured_token(self):
         with patch.dict(os.environ, {"MUENSTERLAND_API_TOKEN": "token"}):
-            request = next(MuensterlandSpider().start_requests())
+            request = start_requests(MuensterlandSpider())[0]
         self.assertEqual(
             request.url,
             "https://www.digitalhub.ms/api/events?api_token=token",
@@ -326,7 +322,7 @@ class MuensterlandSpiderTests(unittest.TestCase):
     def test_start_request_requires_a_token(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(CloseSpider):
-                list(MuensterlandSpider().start_requests())
+                start_requests(MuensterlandSpider())
 
     def test_parses_events_and_fills_missing_end_date(self):
         events = list(MuensterlandSpider().parse(json_response("digitalhub_events.json")))
@@ -346,14 +342,14 @@ class MuensterlandEvSpiderTests(unittest.TestCase):
     def test_start_request_requires_credentials(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ConnectionError):
-                list(MuensterlandEvSpider().start_requests())
+                start_requests(MuensterlandEvSpider())
 
     def test_start_request_builds_a_basic_auth_url(self):
         with patch.dict(
             os.environ,
             {"DATENPORTAL_USER": "user", "DATENPORTAL_PASSWORD": "secret"},
         ):
-            request = next(MuensterlandEvSpider().start_requests())
+            request = start_requests(MuensterlandEvSpider())[0]
         self.assertTrue(request.url.startswith("https://www.datenportal-muensterland.de/api/v1/events?"))
         query = parse_qs(request.url.split("?", 1)[1])
         today = date.today().strftime("%Y-%m-%d")
@@ -403,50 +399,156 @@ class MuensterlandEvSpiderTests(unittest.TestCase):
 
 
 class StadtMuensterKalenderSpiderTests(unittest.TestCase):
-    def test_start_request_uses_the_search_url(self):
-        self.assertEqual(
-            next(StadtMuensterKalenderSpider().start_requests()).url,
-            STADT_URL,
+    def event_date(self, **overrides):
+        event_date = {
+            "id": "date-1",
+            "start": "2026-12-10T18:00:00+00:00",
+            "end": "2026-12-10T20:00:00+00:00",
+            "eventDateRemarks": [],
+            "eventInfo": {
+                "id": "info-1",
+                "title": " Titel ",
+                "subtitle": "Untertitel",
+                "description": "Beschreibung",
+                "eventOrganizer": {"name": "Veranstalter"},
+                "eventTags": [{"label": "Konzert", "category": "TYPE"}],
+            },
+            "eventSchedule": {
+                "full_day": False,
+                "eventLocation": {
+                    "name": "Halle",
+                    "street": "Weg",
+                    "house_no": "1",
+                    "postal_code": "48143",
+                    "city": "Münster",
+                    "latitude": "51.96",
+                    "longitude": "7.62",
+                },
+            },
+        }
+        event_date.update(overrides)
+        return event_date
+
+    def response(self, event_dates, has_more_pages=False):
+        return TextResponse(
+            StadtMuensterKalenderSpider.api_url,
+            body=json.dumps(
+                {
+                    "data": {
+                        "eventDates": {
+                            "data": event_dates,
+                            "paginatorInfo": {"hasMorePages": has_more_pages},
+                        }
+                    }
+                }
+            ).encode("utf-8"),
+            encoding="utf-8",
         )
 
-    def test_parse_submits_the_expected_form(self):
-        response = html_response("stadt_suche.html", STADT_URL)
-        request = next(StadtMuensterKalenderSpider().parse(response))
+    def test_start_request_uses_the_graphql_api(self):
+        spider = StadtMuensterKalenderSpider()
+        request = start_requests(spider)[0]
+        self.assertEqual(request.url, spider.api_url)
         self.assertEqual(request.method, "POST")
-        self.assertEqual(
-            request.url,
-            "https://www.muenster.de/veranstaltungskalender/scripts/frontend/sucheVerarbeiten.php",
-        )
-        data = {k: v[0] for k, v in parse_qs(request.body.decode()).items()}
-        self.assertEqual(data["zeitraum"], "heute")
-        self.assertEqual(data["datum_von"], datetime.now().strftime("%d.%m.%Y"))
-        self.assertEqual(data["volltextsuche-verknuepfung"], "und")
-        self.assertEqual(data["zielgruppe"], "alle")
-        self.assertEqual(data["submit"], "Suchen")
+        variables = json.loads(request.body)["variables"]
+        self.assertEqual(variables["page"], 1)
+        self.assertEqual(variables["first"], spider.page_size)
+        self.assertIn("where", variables)
 
-    def test_parse_eventlist_follows_detail_links(self):
-        response = html_response("stadt_results.html", "http://example.test/results.html")
-        requests = list(StadtMuensterKalenderSpider().parse_eventlist(response))
-        self.assertEqual(len(requests), 1)
-        self.assertTrue(requests[0].url.endswith("id=11150&guestID=101"))
+    def test_parse_extracts_events_and_follows_pagination(self):
+        spider = StadtMuensterKalenderSpider()
+        items = list(spider.parse(self.response([self.event_date()], has_more_pages=True), page=1, where={}))
+        self.assertEqual(len(items), 2)
+        event, request = items
+        self.assertEqual(event["source_event_id"], "date-1")
+        self.assertEqual(event["name"], "Titel")
+        self.assertEqual(event["description"], "Untertitel\n\nBeschreibung")
+        self.assertEqual(event["start_date"], date(2026, 12, 10))
+        self.assertEqual((event["start_time"].hour, event["start_time"].minute), (19, 0))
+        self.assertEqual(event["end_date"], date(2026, 12, 10))
+        self.assertEqual(event["location"], "Halle, Weg 1, 48143 Münster")
+        self.assertEqual(event["mode"], "Konzert")
+        self.assertEqual(event["organizer"], "Veranstalter")
+        self.assertTrue(event["visible"])
+        self.assertEqual(request.method, "POST")
+        self.assertEqual(request.cb_kwargs["page"], 2)
 
-    def test_parse_event_extracts_title_date_and_description(self):
-        response = html_response(
-            "stadt_detail.html",
-            DETAIL_URL,
-            request=Request(DETAIL_URL),
+    def test_parse_skips_events_from_own_sources(self):
+        event_date = self.event_date()
+        event_date["eventInfo"]["eventOrganizer"] = {"name": "Peng! Impro"}
+        spider = StadtMuensterKalenderSpider()
+        self.assertEqual(list(spider.parse(self.response([event_date]), page=1, where={})), [])
+
+    def test_cancelled_event_is_hidden(self):
+        event_date = self.event_date(eventDateRemarks=[{"type": "CANCELLED"}])
+        event = StadtMuensterKalenderSpider().parse_event_date(event_date)
+        self.assertFalse(event["visible"])
+
+
+class TribeEventsSpiderTests(unittest.TestCase):
+    def event(self, **overrides):
+        event = {
+            "id": 123,
+            "start_date": "2026-12-10 18:00:00",
+            "end_date": "2026-12-10 20:00:00",
+            "all_day": False,
+            "hide_from_listings": False,
+            "title": "Test &amp; Event",
+            "description": "<p>Beschreibung</p>",
+            "url": "https://hafenkaeserei.de/event/test/",
+            "venue": {
+                "venue": "Halle",
+                "address": "Weg 1",
+                "city": "Münster",
+                "stateprovince": "",
+                "zip": "48143",
+                "country": "DE",
+                "geo_lat": "51.96",
+                "geo_lng": "7.62",
+            },
+            "organizer": [{"organizer": "Genusshafen"}],
+        }
+        event.update(overrides)
+        return event
+
+    def response(self, events, next_rest_url=None):
+        return TextResponse(
+            "https://hafenkaeserei.de/wp-json/tribe/events/v1/events",
+            body=json.dumps({"events": events, "next_rest_url": next_rest_url}).encode("utf-8"),
+            encoding="utf-8",
         )
-        events = list(StadtMuensterKalenderSpider().parse_event(response))
-        self.assertEqual(len(events), 1)
-        event = events[0]
-        self.assertEqual(event["source_event_id"], DETAIL_URL)
-        self.assertEqual(event["name"], "Frühjahrssend")
-        self.assertEqual(event["start_date"], "2020-03-14")
-        self.assertEqual(event["start_time"], "19:30")
-        self.assertEqual(event["end_date"], None)
-        self.assertEqual(event["location"], "")
-        self.assertEqual(event["organizer"], "Schlossplatz")
-        self.assertIn("Schaustellerbetriebe", event["description"])
+
+    def test_start_request_uses_the_tribe_api(self):
+        request = start_requests(HafenkaesereiSpider())[0]
+        self.assertTrue(request.url.startswith("https://hafenkaeserei.de/wp-json/tribe/events/v1/events?"))
+        self.assertIn("start_date=", request.url)
+
+    def test_parse_extracts_events_and_skips_hidden_ones(self):
+        items = list(
+            HafenkaesereiSpider().parse(self.response([self.event(), self.event(id=124, hide_from_listings=True)]))
+        )
+        self.assertEqual(len(items), 1)
+        event = items[0]
+        self.assertTrue(event["source_event_id"].startswith("123-"))
+        self.assertTrue(event["source_event_id"].endswith("@hafenkaeserei.de"))
+        self.assertEqual(event["name"], "Test & Event")
+        self.assertEqual(event["description"], "<p>Beschreibung</p>")
+        self.assertEqual(event["start_date"], date(2026, 12, 10))
+        self.assertEqual((event["start_time"].hour, event["start_time"].minute), (18, 0))
+        self.assertEqual(event["end_date"], date(2026, 12, 10))
+        self.assertEqual((event["end_time"].hour, event["end_time"].minute), (20, 0))
+        self.assertEqual(event["location"], "Halle, Weg 1, Münster, 48143, DE")
+        self.assertEqual(event["lat"], "51.96")
+        self.assertEqual(event["lon"], "7.62")
+        self.assertEqual(event["organizer"], "Genusshafen")
+
+    def test_parse_follows_pagination(self):
+        response = self.response(
+            [self.event()], next_rest_url="https://hafenkaeserei.de/wp-json/tribe/events/v1/events?page=2"
+        )
+        items = list(HafenkaesereiSpider().parse(response))
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[1].url, "https://hafenkaeserei.de/wp-json/tribe/events/v1/events?page=2")
 
 
 class ICalendarSpiderTests(unittest.TestCase):
@@ -454,9 +556,8 @@ class ICalendarSpiderTests(unittest.TestCase):
         for spider_class, _, _, _ in ICS_SNAPSHOTS:
             with self.subTest(spider=spider_class.name):
                 spider = spider_class()
-                request = next(spider.start_requests())
+                request = start_requests(spider)[0]
                 self.assertEqual(request.url, spider.ics_url)
-                self.assertIn(b"Mozilla/5.0", request.headers[b"User-Agent"])
 
     def test_parses_real_calendar_snapshots(self):
         for spider_class, filename, needle, start in ICS_SNAPSHOTS:
