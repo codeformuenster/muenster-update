@@ -4,13 +4,18 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
 from django.db import DatabaseError
+from django.http import Http404
 from django.middleware.csrf import CsrfViewMiddleware
 from django.test import RequestFactory, SimpleTestCase
+from django_filters import filters
+from rest_framework import exceptions
 from rest_framework.test import APIRequestFactory
 
 from scraping.models import ScrapeRun
 
 from . import links
+from .exceptions import exception_handler
+from .schema import CamelizingAutoSchema
 from .views import ScrapeRunsViewSet, pending_migrations
 
 EVENT_URL = "https://www.muenster.de/veranstaltungen/?id=1&lang=de"
@@ -31,16 +36,12 @@ class ExternalLinkTests(SimpleTestCase):
         self.assertEqual(response["Referrer-Policy"], "no-referrer")
 
     def test_unsigned_url_is_rejected(self):
-        response = self.client.get(
-            "/external/", {"url": "https://spam.example/"}
-        )
+        response = self.client.get("/external/", {"url": "https://spam.example/"})
         self.assertEqual(response.status_code, 403)
 
     def test_signature_of_other_url_is_rejected(self):
         sig = links.sign(EVENT_URL)
-        response = self.client.get(
-            "/external/", {"url": "https://spam.example/", "sig": sig}
-        )
+        response = self.client.get("/external/", {"url": "https://spam.example/", "sig": sig})
         self.assertEqual(response.status_code, 403)
 
     def test_unusable_urls_get_no_link(self):
@@ -100,6 +101,39 @@ class OpenAPISchemaTests(SimpleTestCase):
         scrape_run = schema["components"]["schemas"]["ScrapeRun"]
         self.assertIn("durationSeconds", scrape_run["properties"])
 
+    def test_event_filters_have_typed_parameters(self):
+        schema = self.client.get("/openapi.json").json()
+        parameters = {p["name"]: p for p in schema["paths"]["/events"]["get"]["parameters"]}
+
+        self.assertEqual(parameters["location"]["schema"], {"type": "integer"})
+        self.assertEqual(parameters["organizer"]["schema"], {"type": "integer"})
+        self.assertEqual(parameters["minDate"]["schema"], {"type": "string", "format": "date"})
+        self.assertEqual(parameters["maxDate"]["schema"], {"type": "string", "format": "date"})
+        self.assertEqual(parameters["location"]["description"], "Location ID to filter events for")
+
+    def test_builtin_parameter_descriptions_use_the_default_language(self):
+        schema = self.client.get("/openapi.json").json()
+        parameters = {p["name"]: p for p in schema["paths"]["/events"]["get"]["parameters"]}
+
+        self.assertEqual(parameters["page"]["description"], "Eine Seitenzahl in der paginierten Ergebnismenge.")
+
+    def test_choice_filters_include_their_enum(self):
+        filter_ = filters.ChoiceFilter(choices=(("a", "A"), ("b", "B")))
+
+        self.assertEqual(
+            CamelizingAutoSchema.filter_schema(filter_),
+            {"type": "string", "enum": ["a", "b"]},
+        )
+
+
+class ExceptionHandlerTests(SimpleTestCase):
+    def test_http404_uses_the_translated_drf_not_found_response(self):
+        response = exception_handler(Http404("raw message"), {})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.data, {"detail": exceptions.NotFound().detail})
+        self.assertNotEqual(response.data["detail"], "raw message")
+
 
 class ScrapeRunsApiTests(SimpleTestCase):
     def test_lists_latest_scrape_runs(self):
@@ -116,9 +150,7 @@ class ScrapeRunsApiTests(SimpleTestCase):
             http_error_count=1,
         )
 
-        with patch.object(
-            ScrapeRun.objects, "latest_per_scraper", return_value=[run]
-        ):
+        with patch.object(ScrapeRun.objects, "latest_per_scraper", return_value=[run]):
             request = APIRequestFactory().get("/scrapes")
             response = ScrapeRunsViewSet.as_view({"get": "list"})(request)
 
@@ -147,9 +179,7 @@ class PendingMigrationTests(SimpleTestCase):
             patch("events.views.MigrationRecorder") as recorder,
         ):
             loader.return_value.graph = graph
-            recorder.return_value.applied_migrations.return_value = {
-                ("events", "0001_initial"): "2026-01-01 00:00:00"
-            }
+            recorder.return_value.applied_migrations.return_value = {("events", "0001_initial"): "2026-01-01 00:00:00"}
 
             self.assertEqual(pending_migrations(), {("events", "0002_second")})
 
@@ -164,17 +194,11 @@ class CsrfOriginTests(SimpleTestCase):
         )
 
     def test_same_https_origin_is_accepted(self):
-        self.assertTrue(
-            CsrfViewMiddleware(lambda request: None)._origin_verified(
-                self._request("https://testserver")
-            )
-        )
+        self.assertTrue(CsrfViewMiddleware(lambda request: None)._origin_verified(self._request("https://testserver")))
 
     def test_foreign_origin_is_rejected(self):
         self.assertFalse(
-            CsrfViewMiddleware(lambda request: None)._origin_verified(
-                self._request("https://evil.example")
-            )
+            CsrfViewMiddleware(lambda request: None)._origin_verified(self._request("https://evil.example"))
         )
 
 
@@ -183,12 +207,7 @@ class SettingsTests(SimpleTestCase):
         self.assertNotIn("https://localhost", settings.CSRF_TRUSTED_ORIGINS)
 
     def test_trusted_csrf_origins_include_a_scheme(self):
-        self.assertTrue(
-            all(
-                origin.startswith("https://")
-                for origin in settings.CSRF_TRUSTED_ORIGINS
-            )
-        )
+        self.assertTrue(all(origin.startswith("https://") for origin in settings.CSRF_TRUSTED_ORIGINS))
 
     def test_proxy_tls_header_is_enabled(self):
         self.assertEqual(

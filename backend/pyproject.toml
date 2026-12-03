@@ -34,8 +34,7 @@ Homepage = "https://muenster-update.de/"
 
 [dependency-groups]
 dev = [
-    "black",
-    "flake8",
+    "ruff",
     "ty",
 ]
 
@@ -46,8 +45,12 @@ version = { attr = "mj.__version__" }
 include = ["mj*", "events*", "scraping*"]
 exclude = ["scraping.tests*"]
 
-[tool.black]
-line-length = 79
+[tool.ruff]
+line-length = 120
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
 
 [tool.ty]
 baseline = "ty-baseline.json"

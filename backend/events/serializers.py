@@ -20,8 +20,8 @@ class EventSerializer(serializers.ModelSerializer):
         extra_fields = ["images"]
         depth = 1
 
-    def get_field_names(self, *args):
-        return super().get_field_names(*args) + self.Meta.extra_fields
+    def get_field_names(self, declared_fields, info):
+        return super().get_field_names(declared_fields, info) + self.Meta.extra_fields
 
     def get_external_link(self, obj) -> str:
         return links.external_link(obj.url)

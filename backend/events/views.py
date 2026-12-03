@@ -48,7 +48,6 @@ schema_yml = get_schema_view(
 
 
 class EventsFilterSet(FilterSet):
-
     location = filters.NumberFilter(label="Location ID to filter events for")
     organizer = filters.NumberFilter(label="Organizer ID to filter events for")
     minDate = filters.DateFilter(
@@ -174,11 +173,7 @@ def healthz(request):
 def pending_migrations():
     loader = MigrationLoader(connection, ignore_no_migrations=True)
     applied = MigrationRecorder(connection).applied_migrations()
-    return {
-        node
-        for leaf in loader.graph.leaf_nodes()
-        for node in loader.graph.forwards_plan(leaf)
-    } - applied.keys()
+    return {node for leaf in loader.graph.leaf_nodes() for node in loader.graph.forwards_plan(leaf)} - applied.keys()
 
 
 @require_safe

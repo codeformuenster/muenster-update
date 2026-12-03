@@ -178,11 +178,11 @@ export interface ListEventsQueryParams {
   /**
    * Location ID to filter events for
    */
-  location?: string;
+  location?: number;
   /**
    * Organizer ID to filter events for
    */
-  organizer?: string;
+  organizer?: number;
   /**
    * Earliest event start date
    */
@@ -308,11 +308,11 @@ export interface RetrieveEventQueryParams {
   /**
    * Location ID to filter events for
    */
-  location?: string;
+  location?: number;
   /**
    * Organizer ID to filter events for
    */
-  organizer?: string;
+  organizer?: number;
   /**
    * Earliest event start date
    */
