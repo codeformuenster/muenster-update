@@ -7,7 +7,8 @@ from django.db import DatabaseError
 from django.http import Http404
 from django.middleware.csrf import CsrfViewMiddleware
 from django.test import RequestFactory, SimpleTestCase
-from django_filters import filters
+from django_filters import FilterSet, filters
+from django_filters import rest_framework as django_filters
 from rest_framework import exceptions
 from rest_framework.test import APIRequestFactory
 
@@ -124,6 +125,37 @@ class OpenAPISchemaTests(SimpleTestCase):
             CamelizingAutoSchema.filter_schema(filter_),
             {"type": "string", "enum": ["a", "b"]},
         )
+
+    def test_decimal_filters_map_to_number(self):
+        number_filter = filters.NumberFilter()
+        decimal_filter_cls = getattr(filters, "DecimalFilter", None)
+        if decimal_filter_cls is None:
+
+            class DecimalFilter(filters.NumberFilter):
+                pass
+
+            decimal_filter_cls = DecimalFilter
+
+        self.assertEqual(CamelizingAutoSchema.filter_schema(number_filter), {"type": "integer"})
+        self.assertEqual(CamelizingAutoSchema.filter_schema(decimal_filter_cls()), {"type": "number"})
+
+    def test_filter_parameter_missing_required_defaults_to_false(self):
+        class CustomFilterSet(FilterSet):
+            min_score = filters.NumberFilter()
+
+        class DummyView:
+            filter_backends = [django_filters.DjangoFilterBackend]
+
+            def get_queryset(self):
+                return None
+
+        schema = CamelizingAutoSchema()
+        schema.view = DummyView()
+        with patch.object(django_filters.DjangoFilterBackend, "get_filterset_class", return_value=CustomFilterSet):
+            parameters = {p["name"]: p for p in schema.get_filter_parameters("/dummy", "GET")}
+
+        self.assertFalse(parameters["min_score"]["required"])
+        self.assertEqual(parameters["min_score"]["schema"], {"type": "integer"})
 
 
 class ExceptionHandlerTests(SimpleTestCase):

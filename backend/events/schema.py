@@ -8,7 +8,13 @@ class CamelizingAutoSchema(AutoSchema):
     @staticmethod
     def filter_schema(filter_):
         schema: dict[str, object]
-        if isinstance(filter_, filters.NumberFilter):
+        decimal_filter = getattr(filters, "DecimalFilter", None)
+        is_decimal_filter = (
+            decimal_filter is not None and isinstance(filter_, decimal_filter)
+        ) or filter_.__class__.__name__ == "DecimalFilter"
+        if is_decimal_filter:
+            schema = {"type": "number"}
+        elif isinstance(filter_, filters.NumberFilter):
             schema = {"type": "integer"}
         elif isinstance(filter_, filters.DateFilter):
             schema = {"type": "string", "format": "date"}
@@ -45,7 +51,7 @@ class CamelizingAutoSchema(AutoSchema):
                 parameters.append(
                     {
                         "name": name,
-                        "required": filter_.extra["required"],
+                        "required": filter_.extra.get("required", False),
                         "in": "query",
                         "description": filter_.label or name,
                         "schema": self.filter_schema(filter_),
