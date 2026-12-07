@@ -638,6 +638,7 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
         self.assertEqual(location.geocode_attempts, 1)
         self.location_manager.get.side_effect = None
         self.location_manager.get.return_value = location
+        self.pipeline.transient_backoff_seconds = 60
         with patch.object(self.pipeline, "geocode", return_value=SimpleNamespace(latitude=1, longitude=2)) as geocode:
             self.pipeline.save_item(self.item(location="Venue"))
         geocode.assert_not_called()
