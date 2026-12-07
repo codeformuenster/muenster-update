@@ -15,6 +15,13 @@ class ChoiceArrayField(ArrayField):
 
 
 class Location(models.Model):
+    class GeometryStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RESOLVED = "resolved", "Resolved"
+        NOT_FOUND = "not_found", "Not found"
+        FAILED = "failed", "Failed"
+        SOURCE = "source", "Source"
+
     def __str__(self):
         return self.description
 
@@ -38,6 +45,21 @@ class Location(models.Model):
         null=True,
         blank=True,
         help_text="Source of the geometry in lat and lon fields",
+    )
+    geometry_status = models.CharField(
+        max_length=16,
+        choices=GeometryStatus.choices,
+        default=GeometryStatus.PENDING,
+        help_text="Status of geocoding attempts for this location",
+    )
+    geocode_attempts = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Number of geocoding attempts",
+    )
+    last_geocode_attempt = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the last geocoding attempt happened",
     )
 
 

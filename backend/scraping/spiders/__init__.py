@@ -1,6 +1,10 @@
 """General spider functionality."""
 
 import logging
+import random
+import re
+import time
+from datetime import timedelta
 
 import bleach
 import scrapy
@@ -28,6 +32,10 @@ from scraping.models import ScrapeRun
 logger = logging.getLogger(__name__)
 
 REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
+NOMINATIM_USER_AGENT = "muenster-update (+https://muenster-update.de/)"
+GEOCODE_NOT_FOUND_TTL = timedelta(days=30)
+GEOCODE_MAX_TRANSIENT_RETRIES = 2
+GEOCODE_TRANSIENT_BACKOFF_SECONDS = 2
 
 
 def _count_response_statuses(stats, statuses):
@@ -122,32 +130,39 @@ class SanitizeHTMLPipeline:
 
 
 class DatabaseExportPipeline:
-    # Nominatim allows at most one request per second. Failed requests are
-    # not retried (unlike geopy's default RequestsAdapter, URLLibAdapter does
-    # not retry either), so its servers are not overloaded. All spiders of a
-    # crawl save their items in the same thread (sync_to_async), so they share
-    # the rate limit.
-    geocode = RateLimiter(
-        Nominatim(
-            user_agent="muenster-update (+https://muenster-update.de/)",
-            timeout=10,
-            adapter_factory=URLLibAdapter,
-        ).geocode,
-        min_delay_seconds=1,
-        max_retries=0,
-        swallow_exceptions=False,
-    )
-    # Stop only for the rest of this spider if Nominatim blocks us or asks us
-    # to slow down. Transient errors are retried for the next location.
-    geocoding_stopped = False
+    # Nominatim allows at most one request per second. All spiders of a crawl
+    # save their items in the same thread (sync_to_async), so a per-instance
+    # rate limiter is enough for one crawl process.
     stop_geocoding_errors = (
         GeocoderAuthenticationFailure,
         GeocoderInsufficientPrivileges,
         GeocoderQuotaExceeded,
     )
 
-    def __init__(self):
+    def __init__(self, crawler=None):
+        self.crawler = crawler
         self.geocoding_stopped = False
+        self.not_found_ttl = GEOCODE_NOT_FOUND_TTL
+        self.max_transient_retries = GEOCODE_MAX_TRANSIENT_RETRIES
+        self.transient_backoff_seconds = GEOCODE_TRANSIENT_BACKOFF_SECONDS
+        self.geocode = RateLimiter(
+            Nominatim(
+                user_agent=NOMINATIM_USER_AGENT,
+                timeout=10,
+                adapter_factory=URLLibAdapter,
+            ).geocode,
+            min_delay_seconds=1,
+            max_retries=0,
+            swallow_exceptions=False,
+        )
+
+    @classmethod
+    def from_crawler(cls, crawler):
+        return cls(crawler=crawler)
+
+    def stat(self, key, value=1):
+        if self.crawler is not None:
+            self.crawler.stats.inc_value(key, value, spider=getattr(self.crawler, "spider", None))
 
     @sync_to_async
     def _save_item(self, item):
@@ -166,22 +181,35 @@ class DatabaseExportPipeline:
             try:
                 location_description = item["location"]
                 location = Location.objects.get(description=location_description)
-                if location.lat is None:
+                if location.lat is None or location.lon is None:
                     if lat is not None and lon is not None:
                         location.lat, location.lon = lat, lon
                         location.geometry_source = item["source"]
+                        if hasattr(location, "geometry_status"):
+                            location.geometry_status = Location.GeometryStatus.SOURCE
+                        if hasattr(location, "geocode_attempts"):
+                            location.geocode_attempts = 0
+                        if hasattr(location, "last_geocode_attempt"):
+                            location.last_geocode_attempt = None
                         location.save()
+                        self.stat("geocoding/backfilled_from_source")
                     else:
                         location = self.geocode_location(location_description, location)
                 values["location"] = location
             except Location.DoesNotExist:
                 if lat is not None and lon is not None:
+                    defaults = {
+                        "geometry_source": item["source"],
+                        "lat": lat,
+                        "lon": lon,
+                    }
+                    if any(f.name == "geometry_status" for f in Location._meta.fields):
+                        defaults["geometry_status"] = Location.GeometryStatus.SOURCE
                     values["location"], _ = Location.objects.get_or_create(
                         description=location_description,
-                        geometry_source=item["source"],
-                        lat=lat,
-                        lon=lon,
+                        defaults=defaults,
                     )
+                    self.stat("geocoding/backfilled_from_source")
                 else:
                     values["location"] = self.geocode_location(location_description)
 
@@ -201,37 +229,127 @@ class DatabaseExportPipeline:
             event.save()
         return item
 
+    @staticmethod
+    def normalize_geocode_description(description):
+        if not description:
+            return description
+        text = description.replace("\n", ", ")
+        parts = [re.sub(r"\s+", " ", part).strip(" ,") for part in text.split(",")]
+        parts = [part for part in parts if part]
+        deduped = []
+        for part in parts:
+            key = part.casefold()
+            if key not in {p.casefold() for p in deduped}:
+                deduped.append(part)
+        if len(deduped) > 1 and deduped[-1].casefold() in {"münster", "muenster", "48143 münster"}:
+            # keep explicit city if it's the only useful part; otherwise drop redundant trailing city
+            if any(p.casefold() not in {"münster", "muenster", "48143 münster"} for p in deduped[:-1]):
+                deduped = deduped[:-1]
+        normalized = ", ".join(deduped)
+        if normalized and "münster" not in normalized.casefold() and "muenster" not in normalized.casefold():
+            normalized = f"{normalized}, Münster"
+        return normalized
+
+    def geocode_backoff_remaining(self, location):
+        attempts = getattr(location, "geocode_attempts", 0) or 0
+        last_attempt = getattr(location, "last_geocode_attempt", None)
+        status = getattr(location, "geometry_status", None)
+        if not attempts or last_attempt is None:
+            return None
+        if status == Location.GeometryStatus.NOT_FOUND:
+            delay = self.not_found_ttl
+        elif status == Location.GeometryStatus.FAILED:
+            delay = timedelta(seconds=self.transient_backoff_seconds * (2 ** max(attempts - 1, 0)))
+        else:
+            return None
+        remaining = (last_attempt + delay) - timezone.now()
+        return remaining if remaining.total_seconds() > 0 else None
+
+    def _mark_geocode_result(self, location, status, *, lat=None, lon=None, source=None):
+        location.lat = lat
+        location.lon = lon
+        location.geometry_source = source
+        if hasattr(location, "geometry_status"):
+            location.geometry_status = status
+        if hasattr(location, "geocode_attempts"):
+            location.geocode_attempts = (location.geocode_attempts or 0) + 1
+        if hasattr(location, "last_geocode_attempt"):
+            location.last_geocode_attempt = timezone.now()
+        location.save()
+        return location
+
     def geocode_location(self, description, location=None):
         # Locations without coordinates are retried when a later crawl sees
         # them again, unless Nominatim blocked us during this spider.
-        result = None
-        if not self.geocoding_stopped:
-            logger.debug(f"Geocoding description {description}...")
+        if location is None:
+            location, _ = Location.objects.get_or_create(description=description)
+        if location.lat is not None and location.lon is not None:
+            return location
+
+        remaining = self.geocode_backoff_remaining(location)
+        if remaining is not None:
+            self.stat("geocoding/skipped_backoff")
+            logger.debug("Skipping geocoding for %s for %s more", description, remaining)
+            return location
+
+        if self.geocoding_stopped:
+            self.stat("geocoding/skipped_stopped")
+            return location
+
+        query = self.normalize_geocode_description(description)
+        attempts = self.max_transient_retries + 1
+        for attempt in range(attempts):
+            self.stat("geocoding/attempts")
+            logger.debug("Geocoding description %s (attempt %s/%s)...", query, attempt + 1, attempts)
             try:
                 result = self.geocode(
-                    query=description,
+                    query=query,
                     viewbox=[Point(51.8375, 7.471), Point(52.061, 7.775)],
                 )
             except GeocoderQueryError as e:
-                # Only this query failed
-                logger.warning("Geocoding %s failed: %s", description, e)
+                logger.warning("Geocoding %s returned no result: %s", query, e)
+                self.stat("geocoding/not_found")
+                return self._mark_geocode_result(location, Location.GeometryStatus.NOT_FOUND)
             except self.stop_geocoding_errors as e:
                 logger.warning(
                     "Geocoding %s failed, stopping geocoding for this spider: %s",
-                    description,
+                    query,
                     e,
                 )
                 self.geocoding_stopped = True
+                self.stat("geocoding/service_errors")
+                self.stat("geocoding/stopped")
+                return location
             except GeocoderServiceError as e:
-                logger.warning("Geocoding %s failed, will retry later: %s", description, e)
-        if location is None:
-            location, _ = Location.objects.get_or_create(description=description)
-        if result:
-            # write location to database
-            location.lat = result.latitude
-            location.lon = result.longitude
-            location.geometry_source = "Nominatim"
-            location.save()
+                self.stat("geocoding/service_errors")
+                if attempt < attempts - 1:
+                    delay = self.transient_backoff_seconds * (2 ** attempt) + random.uniform(0, 0.25)
+                    logger.warning(
+                        "Geocoding %s failed (%s/%s), retrying in %.2fs: %s",
+                        query,
+                        attempt + 1,
+                        attempts,
+                        delay,
+                        e,
+                    )
+                    time.sleep(delay)
+                    continue
+                logger.warning("Geocoding %s failed, will retry later: %s", query, e)
+                return self._mark_geocode_result(location, Location.GeometryStatus.FAILED)
+
+            if result:
+                self.stat("geocoding/success")
+                return self._mark_geocode_result(
+                    location,
+                    Location.GeometryStatus.RESOLVED,
+                    lat=result.latitude,
+                    lon=result.longitude,
+                    source="Nominatim",
+                )
+
+            self.stat("geocoding/not_found")
+            return self._mark_geocode_result(location, Location.GeometryStatus.NOT_FOUND)
+
         return location
 
     async def process_item(self, item, spider=None):

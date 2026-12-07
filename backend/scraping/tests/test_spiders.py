@@ -14,6 +14,8 @@ from django.core.management.base import CommandError
 from django.test import SimpleTestCase
 
 from geopy.exc import GeocoderQueryError, GeocoderRateLimited, GeocoderTimedOut
+from django.utils import timezone
+from datetime import timedelta as td
 
 from scrapy import signals
 from scrapy.exceptions import CloseSpider, DropItem
@@ -465,13 +467,17 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
         def save_event(event, *args, **kwargs):
             self.saved_events.append(event)
 
+        def save_location(location, *args, **kwargs):
+            if not getattr(location, "pk", None):
+                location.pk = len(self.created_locations) + 100
+
         self.event_save_patcher = patch.object(Event, "save", save_event)
         patches = (
             patch.object(Location, "objects", self.location_manager),
             patch.object(Event, "objects", self.event_manager),
             patch.object(EventSource, "objects", self.source_manager),
             patch.object(Organizer, "objects", self.organizer_manager),
-            patch.object(Location, "save"),
+            patch.object(Location, "save", save_location),
             patch("scraping.spiders.transaction.atomic"),
         )
         self.event_save_patcher.start()
@@ -483,8 +489,13 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
         self.source_manager.get_or_create.return_value = (EventSource(name="Test source"), True)
         self.location_manager.get_or_create.side_effect = self.get_or_create_location
 
-    def get_or_create_location(self, **kwargs):
-        location = Location(**kwargs)
+    def get_or_create_location(self, description=None, defaults=None, **kwargs):
+        data = {}
+        if description is not None:
+            data["description"] = description
+        data.update(defaults or {})
+        data.update(kwargs)
+        location = Location(**data)
         self.created_locations.append(location)
         return location, True
 
@@ -557,7 +568,7 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
         self.assertEqual((location.lat, location.lon), (51.96, 7.62))
         self.assertEqual(location.geometry_source, "Nominatim")
 
-    def test_query_errors_are_not_sticky(self):
+    def test_query_errors_are_cached_as_not_found(self):
         self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
 
         with patch.object(self.pipeline, "geocode", side_effect=GeocoderQueryError("bad")):
@@ -565,23 +576,29 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
 
         self.assertIsNone(self.created_locations[0].lat)
         self.assertFalse(self.pipeline.geocoding_stopped)
+        self.assertEqual(self.created_locations[0].geometry_status, Location.GeometryStatus.NOT_FOUND)
+        self.assertEqual(self.created_locations[0].geocode_attempts, 1)
+        self.assertIsNotNone(self.created_locations[0].last_geocode_attempt)
 
-    def test_transient_service_errors_are_retried_for_the_next_location(self):
+    def test_transient_service_errors_are_retried_with_backoff(self):
         self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
         result = SimpleNamespace(latitude=51.96, longitude=7.62)
+        self.pipeline.transient_backoff_seconds = 0
 
-        with patch.object(
-            self.pipeline,
-            "geocode",
-            side_effect=[GeocoderTimedOut("timeout"), result],
-        ) as geocode:
-            self.pipeline.save_item(self.item(location="First venue"))
-            self.pipeline.save_item(self.item(source_event_id="event-2", location="Second venue"))
+        with patch("scraping.spiders.time.sleep") as sleep:
+            with patch.object(
+                self.pipeline,
+                "geocode",
+                side_effect=[GeocoderTimedOut("timeout"), result],
+            ) as geocode:
+                self.pipeline.save_item(self.item(location="First venue"))
 
         self.assertEqual(geocode.call_count, 2)
+        sleep.assert_called_once()
         self.assertFalse(self.pipeline.geocoding_stopped)
-        self.assertIsNone(self.created_locations[0].lat)
-        self.assertEqual(self.created_locations[1].lat, 51.96)
+        self.assertEqual(self.created_locations[0].lat, 51.96)
+        self.assertEqual(self.created_locations[0].geometry_source, "Nominatim")
+        self.assertEqual(self.created_locations[0].geometry_status, Location.GeometryStatus.RESOLVED)
 
     def test_rate_limits_stop_geocoding_for_the_rest_of_the_spider(self):
         self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
@@ -598,6 +615,66 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
         self.assertTrue(self.pipeline.geocoding_stopped)
         self.assertIsNone(self.created_locations[0].lat)
         self.assertIsNone(self.created_locations[1].lat)
+
+    def test_geocoder_state_is_not_shared_between_instances(self):
+        crawler = SimpleNamespace(stats=MagicMock(), spider=SimpleNamespace(name="a"))
+        p1 = DatabaseExportPipeline.from_crawler(crawler)
+        p2 = DatabaseExportPipeline.from_crawler(crawler)
+        p1.geocoding_stopped = True
+        self.assertFalse(p2.geocoding_stopped)
+        self.assertIsNot(p1.geocode, p2.geocode)
+
+    def test_failed_transient_geocoding_is_cached_with_backoff(self):
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+        self.pipeline.max_transient_retries = 1
+        self.pipeline.transient_backoff_seconds = 0
+        with patch("scraping.spiders.time.sleep"):
+            with patch.object(self.pipeline, "geocode", side_effect=GeocoderTimedOut("timeout")) as geocode:
+                self.pipeline.save_item(self.item(location="Venue"))
+
+        self.assertEqual(geocode.call_count, 2)
+        location = self.created_locations[0]
+        self.assertEqual(location.geometry_status, Location.GeometryStatus.FAILED)
+        self.assertEqual(location.geocode_attempts, 1)
+        self.location_manager.get.side_effect = None
+        self.location_manager.get.return_value = location
+        with patch.object(self.pipeline, "geocode", return_value=SimpleNamespace(latitude=1, longitude=2)) as geocode:
+            self.pipeline.save_item(self.item(location="Venue"))
+        geocode.assert_not_called()
+
+    def test_not_found_result_is_retried_after_ttl(self):
+        location = self.location()
+        location.geometry_status = Location.GeometryStatus.NOT_FOUND
+        location.geocode_attempts = 1
+        location.last_geocode_attempt = timezone.now() - td(days=31)
+        self.location_manager.get.return_value = location
+        result = SimpleNamespace(latitude=51.96, longitude=7.62)
+        with patch.object(self.pipeline, "geocode", return_value=result) as geocode:
+            self.pipeline.save_item(self.item())
+        geocode.assert_called_once()
+        self.assertEqual(location.geometry_status, Location.GeometryStatus.RESOLVED)
+
+    def test_emits_geocoding_stats(self):
+        crawler = SimpleNamespace(stats=MagicMock(), spider=SimpleNamespace(name="a"))
+        self.pipeline = DatabaseExportPipeline.from_crawler(crawler)
+        self.pipeline.max_transient_retries = 0
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+        with patch.object(self.pipeline, "geocode", return_value=SimpleNamespace(latitude=1, longitude=2)):
+            self.pipeline.save_item(self.item())
+        keys = [call.args[0] for call in crawler.stats.inc_value.call_args_list]
+        self.assertIn("geocoding/attempts", keys)
+        self.assertIn("geocoding/success", keys)
+
+    def test_normalizes_description_before_geocoding(self):
+        p = DatabaseExportPipeline()
+        self.assertEqual(
+            p.normalize_geocode_description("Hafenweg 26b, Münster, Münster"),
+            "Hafenweg 26b, Münster",
+        )
+        self.assertEqual(
+            p.normalize_geocode_description("Hafenweg 26b"),
+            "Hafenweg 26b, Münster",
+        )
 
     def test_dirty_visible_field_is_preserved(self):
         location = Location(description="Venue", lat=51.96, lon=7.62, geometry_source="Test source")
