@@ -203,7 +203,7 @@ class DatabaseExportPipeline:
                         "lat": lat,
                         "lon": lon,
                     }
-                    if any(f.name == "geometry_status" for f in Location._meta.fields):
+                    if hasattr(Location, "GeometryStatus"):
                         defaults["geometry_status"] = Location.GeometryStatus.SOURCE
                     values["location"], _ = Location.objects.get_or_create(
                         description=location_description,
@@ -323,7 +323,7 @@ class DatabaseExportPipeline:
             except GeocoderServiceError as e:
                 self.stat("geocoding/service_errors")
                 if attempt < attempts - 1:
-                    delay = self.transient_backoff_seconds * (2 ** attempt) + random.uniform(0, 0.25)
+                    delay = self.transient_backoff_seconds * (2**attempt) + random.uniform(0, 0.25)
                     logger.warning(
                         "Geocoding %s failed (%s/%s), retrying in %.2fs: %s",
                         query,

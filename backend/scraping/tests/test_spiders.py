@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 import unittest
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -190,7 +190,7 @@ class SpiderConfigurationTests(unittest.TestCase):
                 self.assertEqual(query["per_page"], ["50"])
 
     def test_tribe_start_uses_the_berlin_date(self):
-        utc_now = datetime(2026, 12, 31, 23, 30, tzinfo=timezone.utc)
+        utc_now = datetime(2026, 12, 31, 23, 30, tzinfo=dt_timezone.utc)
         berlin_now = utc_now.astimezone(TRIBE_TIME_ZONE)
 
         with patch("scraping.spiders.tribe.datetime") as tribe_datetime:
