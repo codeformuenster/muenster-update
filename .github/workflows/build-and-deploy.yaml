@@ -117,36 +117,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: '2' # for comparison
           persist-credentials: false
 
-      - name: Gather branch information
-        id: branch_info
-        continue-on-error: true
-        run: |
-          branch_name=${GITHUB_REF##*/}
-          short_sha=${GITHUB_SHA:0:7}
-
-          echo "branch_name=${branch_name}" >> $GITHUB_OUTPUT
-          echo "short_sha=${short_sha}" >> $GITHUB_OUTPUT
-
-          echo "We're running on ${branch_name} (${short_sha})"
-
-          if [ "$branch_name" = "main" ] || [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            echo "changes=1" >> $GITHUB_OUTPUT
-          else
-            echo "changes=$(git diff --name-only HEAD^1 -- . | wc -l)" >> $GITHUB_OUTPUT
-          fi
-
       - name: Install Node.js 26
-        if: steps.branch_info.outputs.changes != '0'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 26
           package-manager-cache: false
 
       - name: Run 'npm ci' to install frontend dependencies
-        if: steps.branch_info.outputs.changes != '0'
         run: |
           npm ci
 
@@ -154,7 +133,6 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
 
       - name: Build backend image
-        if: steps.branch_info.outputs.changes != '0'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: backend
@@ -165,23 +143,28 @@ jobs:
           pull: true
 
       - name: Start container from backend image
-        if: steps.branch_info.outputs.changes != '0'
         run: |
           docker run -d --name backend -p 8000:8000 --env-file ../backend/.env.example muenster-update-api:in-ci
 
-      - name: Run 'npm run generate-client'
-        if: steps.branch_info.outputs.changes != '0'
+      - name: Wait for the backend to serve the OpenAPI schema
         run: |
-          sleep 10
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --show-error http://localhost:8000/openapi.json > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Backend did not serve /openapi.json within 120s" >&2
           docker logs backend
+          exit 1
+
+      - name: Run 'npm run generate-client'
+        run: |
           npm run generate-client
 
       - name: Check for changes according to git
-        if: steps.branch_info.outputs.changes != '0'
         run: |
-          git checkout -- ../backend/deployment/Dockerfile.prod
-          git update-index --refresh
-          git diff-index --exit-code -p HEAD
+          git diff --exit-code HEAD -- src/generated-api-client.tsx
 
   frontend:
     name: Validate, test and build frontend
