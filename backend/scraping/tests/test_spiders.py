@@ -666,6 +666,37 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
         self.assertIn("geocoding/attempts", keys)
         self.assertIn("geocoding/success", keys)
 
+    def test_emits_skipped_stopped_stat(self):
+        crawler = SimpleNamespace(stats=MagicMock(), spider=SimpleNamespace(name="a"))
+        self.pipeline = DatabaseExportPipeline.from_crawler(crawler)
+        self.pipeline.geocoding_stopped = True
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+        with patch.object(self.pipeline, "geocode") as geocode:
+            self.pipeline.save_item(self.item())
+        geocode.assert_not_called()
+        keys = [call.args[0] for call in crawler.stats.inc_value.call_args_list]
+        self.assertIn("geocoding/skipped_stopped", keys)
+
+    def test_emits_backfilled_from_source_stat(self):
+        crawler = SimpleNamespace(stats=MagicMock(), spider=SimpleNamespace(name="a"))
+        self.pipeline = DatabaseExportPipeline.from_crawler(crawler)
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+        self.pipeline.save_item(self.item(lat=51.96, lon=7.62))
+        keys = [call.args[0] for call in crawler.stats.inc_value.call_args_list]
+        self.assertIn("geocoding/backfilled_from_source", keys)
+        self.assertEqual(self.created_locations[0].geometry_status, Location.GeometryStatus.SOURCE)
+
+    def test_not_found_keeps_partial_coordinates(self):
+        location = Location(description="Venue", lat=51.96, lon=None, geometry_source="Test source")
+        self.location_manager.get.return_value = location
+        with patch.object(self.pipeline, "geocode", side_effect=GeocoderQueryError("bad")):
+            self.pipeline.save_item(self.item())
+
+        self.assertEqual(location.lat, 51.96)
+        self.assertIsNone(location.lon)
+        self.assertEqual(location.geometry_source, "Test source")
+        self.assertEqual(location.geometry_status, Location.GeometryStatus.NOT_FOUND)
+
     def test_normalizes_description_before_geocoding(self):
         p = DatabaseExportPipeline()
         self.assertEqual(
@@ -675,6 +706,14 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
         self.assertEqual(
             p.normalize_geocode_description("Hafenweg 26b"),
             "Hafenweg 26b, Münster",
+        )
+        self.assertEqual(
+            p.normalize_geocode_description("Hafenweg 26b, 48143 Münster"),
+            "Hafenweg 26b, Münster",
+        )
+        self.assertEqual(
+            p.normalize_geocode_description("Münsterstraße 5"),
+            "Münsterstraße 5, Münster",
         )
 
     def test_dirty_visible_field_is_preserved(self):

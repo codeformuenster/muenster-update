@@ -36,6 +36,13 @@ NOMINATIM_USER_AGENT = "muenster-update (+https://muenster-update.de/)"
 GEOCODE_NOT_FOUND_TTL = timedelta(days=30)
 GEOCODE_MAX_TRANSIENT_RETRIES = 2
 GEOCODE_TRANSIENT_BACKOFF_SECONDS = 2
+GEOCODE_MAX_TRANSIENT_BACKOFF_SECONDS = 3600
+CITY_PART_RE = re.compile(r"(?:\d{5}\s+)?(?:münster|muenster)", re.IGNORECASE)
+CITY_WORD_RE = re.compile(r"\b(?:münster|muenster)\b", re.IGNORECASE)
+
+
+def _is_city_part(part):
+    return bool(CITY_PART_RE.fullmatch(part.strip()))
 
 
 def _count_response_statuses(stats, statuses):
@@ -185,12 +192,9 @@ class DatabaseExportPipeline:
                     if lat is not None and lon is not None:
                         location.lat, location.lon = lat, lon
                         location.geometry_source = item["source"]
-                        if hasattr(location, "geometry_status"):
-                            location.geometry_status = Location.GeometryStatus.SOURCE
-                        if hasattr(location, "geocode_attempts"):
-                            location.geocode_attempts = 0
-                        if hasattr(location, "last_geocode_attempt"):
-                            location.last_geocode_attempt = None
+                        location.geometry_status = Location.GeometryStatus.SOURCE
+                        location.geocode_attempts = 0
+                        location.last_geocode_attempt = None
                         location.save()
                         self.stat("geocoding/backfilled_from_source")
                     else:
@@ -200,11 +204,10 @@ class DatabaseExportPipeline:
                 if lat is not None and lon is not None:
                     defaults = {
                         "geometry_source": item["source"],
+                        "geometry_status": Location.GeometryStatus.SOURCE,
                         "lat": lat,
                         "lon": lon,
                     }
-                    if hasattr(Location, "GeometryStatus"):
-                        defaults["geometry_status"] = Location.GeometryStatus.SOURCE
                     values["location"], _ = Location.objects.get_or_create(
                         description=location_description,
                         defaults=defaults,
@@ -241,40 +244,43 @@ class DatabaseExportPipeline:
             key = part.casefold()
             if key not in {p.casefold() for p in deduped}:
                 deduped.append(part)
-        if len(deduped) > 1 and deduped[-1].casefold() in {"münster", "muenster", "48143 münster"}:
-            # keep explicit city if it's the only useful part; otherwise drop redundant trailing city
-            if any(p.casefold() not in {"münster", "muenster", "48143 münster"} for p in deduped[:-1]):
-                deduped = deduped[:-1]
+        if len(deduped) > 1 and _is_city_part(deduped[-1]) and any(not _is_city_part(part) for part in deduped[:-1]):
+            # Drop a redundant trailing city, keep it only when it is the only part.
+            deduped = deduped[:-1]
         normalized = ", ".join(deduped)
-        if normalized and "münster" not in normalized.casefold() and "muenster" not in normalized.casefold():
+        if normalized and not CITY_WORD_RE.search(normalized):
             normalized = f"{normalized}, Münster"
         return normalized
 
     def geocode_backoff_remaining(self, location):
-        attempts = getattr(location, "geocode_attempts", 0) or 0
-        last_attempt = getattr(location, "last_geocode_attempt", None)
-        status = getattr(location, "geometry_status", None)
+        attempts = location.geocode_attempts or 0
+        last_attempt = location.last_geocode_attempt
+        status = location.geometry_status
         if not attempts or last_attempt is None:
             return None
         if status == Location.GeometryStatus.NOT_FOUND:
             delay = self.not_found_ttl
         elif status == Location.GeometryStatus.FAILED:
-            delay = timedelta(seconds=self.transient_backoff_seconds * (2 ** max(attempts - 1, 0)))
+            delay = timedelta(
+                seconds=min(
+                    self.transient_backoff_seconds * (2 ** max(attempts - 1, 0)),
+                    GEOCODE_MAX_TRANSIENT_BACKOFF_SECONDS,
+                )
+            )
         else:
             return None
         remaining = (last_attempt + delay) - timezone.now()
         return remaining if remaining.total_seconds() > 0 else None
 
     def _mark_geocode_result(self, location, status, *, lat=None, lon=None, source=None):
-        location.lat = lat
-        location.lon = lon
-        location.geometry_source = source
-        if hasattr(location, "geometry_status"):
-            location.geometry_status = status
-        if hasattr(location, "geocode_attempts"):
-            location.geocode_attempts = (location.geocode_attempts or 0) + 1
-        if hasattr(location, "last_geocode_attempt"):
-            location.last_geocode_attempt = timezone.now()
+        if lat is not None and lon is not None:
+            location.lat = lat
+            location.lon = lon
+        if source is not None:
+            location.geometry_source = source
+        location.geometry_status = status
+        location.geocode_attempts = (location.geocode_attempts or 0) + 1
+        location.last_geocode_attempt = timezone.now()
         location.save()
         return location
 
