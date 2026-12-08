@@ -140,8 +140,13 @@ class OpenAPISchemaTests(SimpleTestCase):
         self.assertEqual(CamelizingAutoSchema.filter_schema(decimal_filter_cls()), {"type": "number"})
 
     def test_filter_parameter_missing_required_defaults_to_false(self):
+        class FilterWithoutRequired(filters.NumberFilter):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.extra.pop("required", None)
+
         class CustomFilterSet(FilterSet):
-            min_score = filters.NumberFilter()
+            min_score = FilterWithoutRequired()
 
         class DummyView:
             filter_backends = [django_filters.DjangoFilterBackend]

@@ -2,17 +2,28 @@ from django_filters import filters
 from rest_framework.schemas.openapi import AutoSchema
 
 
+def _is_decimal_filter(filter_):
+    """Return whether ``filter_`` should be exposed as a decimal number.
+
+    django-filter does not ship a ``DecimalFilter``, so a project may define one
+    (or a future release may add it). Such a filter is detected either through
+    ``filters.DecimalFilter`` or through the class name, including subclasses.
+    Plain ``NumberFilter`` instances stay integers because the existing filters
+    describe integer IDs.
+    """
+    decimal_filter = getattr(filters, "DecimalFilter", None)
+    if decimal_filter is not None and isinstance(filter_, decimal_filter):
+        return True
+    return any(base.__name__ == "DecimalFilter" for base in type(filter_).__mro__)
+
+
 class CamelizingAutoSchema(AutoSchema):
     # Via https://github.com/vbabiy/djangorestframework-camel-case/issues/79
 
     @staticmethod
     def filter_schema(filter_):
         schema: dict[str, object]
-        decimal_filter = getattr(filters, "DecimalFilter", None)
-        is_decimal_filter = (
-            decimal_filter is not None and isinstance(filter_, decimal_filter)
-        ) or filter_.__class__.__name__ == "DecimalFilter"
-        if is_decimal_filter:
+        if _is_decimal_filter(filter_):
             schema = {"type": "number"}
         elif isinstance(filter_, filters.NumberFilter):
             schema = {"type": "integer"}
