@@ -248,6 +248,17 @@ class SpiderConfigurationTests(unittest.TestCase):
                 self.assertTrue(spider.defaults["source"])
                 self.assertIn("source_license", spider.defaults)
 
+    def test_geocode_city_is_configured_per_spider(self):
+        self.assertIsNone(EventSpider.geocode_city)
+        for name in self.loader.list():
+            with self.subTest(spider=name):
+                spider_class = cast(type[EventSpider], self.loader.load(name))
+                self.assertIn(spider_class.geocode_city, {"Münster", None})
+        self.assertIsNone(MuensterlandSpider.geocode_city)
+        self.assertIsNone(MuensterlandEvSpider.geocode_city)
+        self.assertEqual(K3Spider.geocode_city, "Münster")
+        self.assertEqual(StadtMuensterKalenderSpider.geocode_city, "Münster")
+
 
 class EventSpiderTests(unittest.TestCase):
     def test_start_yields_start_requests(self):
@@ -451,7 +462,7 @@ class DatabaseExportPipelineTests(unittest.IsolatedAsyncioTestCase):
             result = await pipeline.process_item(item)
 
         self.assertIs(result, item)
-        save_item.assert_called_once_with(item)
+        save_item.assert_called_once_with(item, None)
 
 
 class DatabaseExportPipelineSaveTests(SimpleTestCase):
@@ -700,21 +711,59 @@ class DatabaseExportPipelineSaveTests(SimpleTestCase):
     def test_normalizes_description_before_geocoding(self):
         p = DatabaseExportPipeline()
         self.assertEqual(
-            p.normalize_geocode_description("Hafenweg 26b, Münster, Münster"),
+            p.normalize_geocode_description("Hafenweg 26b, Münster, Münster", city="Münster"),
             "Hafenweg 26b, Münster",
         )
         self.assertEqual(
-            p.normalize_geocode_description("Hafenweg 26b"),
+            p.normalize_geocode_description("Hafenweg 26b", city="Münster"),
             "Hafenweg 26b, Münster",
         )
         self.assertEqual(
-            p.normalize_geocode_description("Hafenweg 26b, 48143 Münster"),
+            p.normalize_geocode_description("Hafenweg 26b, 48143 Münster", city="Münster"),
             "Hafenweg 26b, Münster",
         )
         self.assertEqual(
-            p.normalize_geocode_description("Münsterstraße 5"),
+            p.normalize_geocode_description("Münsterstraße 5", city="Münster"),
             "Münsterstraße 5, Münster",
         )
+
+    def test_normalization_uses_the_configured_city(self):
+        p = DatabaseExportPipeline()
+        self.assertEqual(
+            p.normalize_geocode_description("Hauptstraße 1, Greven, Greven", city="Greven"),
+            "Hauptstraße 1, Greven",
+        )
+        self.assertEqual(
+            p.normalize_geocode_description("Hauptstraße 1", city="Greven"),
+            "Hauptstraße 1, Greven",
+        )
+
+    def test_normalization_without_city_leaves_the_description(self):
+        p = DatabaseExportPipeline()
+        self.assertEqual(
+            p.normalize_geocode_description("Hauptstraße 1, Greven", city=None),
+            "Hauptstraße 1, Greven",
+        )
+
+    def test_uses_the_spider_city_for_geocoding(self):
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+        spider = SimpleNamespace(geocode_city="Greven")
+        result = SimpleNamespace(latitude=52.09, longitude=7.61)
+
+        with patch.object(self.pipeline, "geocode", return_value=result) as geocode:
+            self.pipeline.save_item(self.item(location="Hauptstraße 1"), spider=spider)
+
+        self.assertEqual(geocode.call_args.kwargs["query"], "Hauptstraße 1, Greven")
+
+    def test_does_not_append_a_city_without_a_spider_city(self):
+        self.location_manager.get.side_effect = getattr(Location, "DoesNotExist")
+        spider = SimpleNamespace(geocode_city=None)
+        result = SimpleNamespace(latitude=52.09, longitude=7.61)
+
+        with patch.object(self.pipeline, "geocode", return_value=result) as geocode:
+            self.pipeline.save_item(self.item(location="Hauptstraße 1, Greven"), spider=spider)
+
+        self.assertEqual(geocode.call_args.kwargs["query"], "Hauptstraße 1, Greven")
 
     def test_dirty_visible_field_is_preserved(self):
         location = Location(description="Venue", lat=51.96, lon=7.62, geometry_source="Test source")

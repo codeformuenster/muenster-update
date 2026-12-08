@@ -8,6 +8,8 @@ from scraping.spiders import EventSpider
 
 class MuensterlandSpider(EventSpider):
     name = "muensterland"
+    # The source covers the whole Münsterland, cities are part of the address.
+    geocode_city = None
 
     defaults = {
         "source": "münsterLAND.digital",

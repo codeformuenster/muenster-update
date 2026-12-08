@@ -55,12 +55,17 @@ estimated the integration effort.
   (no result) are cached as "not found" for 30 days and failed locations
   are retried with exponential backoff, persisted per location in
   `geometry_status`, `geocode_attempts` and `last_geocode_attempt`.
-  Descriptions are normalized before querying (deduplicated city, appended
-  "Münster"). Scrapy stats `geocoding/attempts`, `geocoding/success`,
-  `geocoding/service_errors`, `geocoding/not_found`, `geocoding/stopped`,
-  `geocoding/skipped_stopped`, `geocoding/skipped_backoff` and
-  `geocoding/backfilled_from_source` show what happened. Events without a
-  location are dropped before geocoding.
+  Descriptions are normalized before querying: duplicate parts are removed
+  and the spider's `geocode_city` is appended when the description has no
+  city. Münster sources set `geocode_city = "Münster"` (on the Tribe and
+  ICS base spiders plus `k3` and `stadt_muenster_kalender`); sources
+  covering several cities set `geocode_city = None` (e.g. `muensterland`,
+  `muensterland_ev`) because their locations already include the city.
+  Scrapy stats
+  `geocoding/attempts`, `geocoding/success`, `geocoding/service_errors`,
+  `geocoding/not_found`, `geocoding/stopped`, `geocoding/skipped_stopped`,
+  `geocoding/skipped_backoff` and `geocoding/backfilled_from_source` show
+  what happened. Events without a location are dropped before geocoding.
 - **`visible`**: `stadt_muenster_kalender`, `ekvw_ms` and `hotjazzclub` set
   it to false for cancelled or moved events, but never back to true, so
   events hidden in the admin stay hidden. An event that is no longer

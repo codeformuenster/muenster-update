@@ -30,6 +30,7 @@ class TribeEventsSpider(EventSpider):
     # Use default_location for all events, e.g. if the site misuses venues
     ignore_venue = False
     days_ahead = 365
+    geocode_city = "Münster"
 
     async def start(self):
         today = datetime.now(TIME_ZONE).date()

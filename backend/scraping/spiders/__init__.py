@@ -37,12 +37,6 @@ GEOCODE_NOT_FOUND_TTL = timedelta(days=30)
 GEOCODE_MAX_TRANSIENT_RETRIES = 2
 GEOCODE_TRANSIENT_BACKOFF_SECONDS = 2
 GEOCODE_MAX_TRANSIENT_BACKOFF_SECONDS = 3600
-CITY_PART_RE = re.compile(r"(?:\d{5}\s+)?(?:münster|muenster)", re.IGNORECASE)
-CITY_WORD_RE = re.compile(r"\b(?:münster|muenster)\b", re.IGNORECASE)
-
-
-def _is_city_part(part):
-    return bool(CITY_PART_RE.fullmatch(part.strip()))
 
 
 def _count_response_statuses(stats, statuses):
@@ -172,13 +166,14 @@ class DatabaseExportPipeline:
             self.crawler.stats.inc_value(key, value, spider=getattr(self.crawler, "spider", None))
 
     @sync_to_async
-    def _save_item(self, item):
-        return self.save_item(item)
+    def _save_item(self, item, spider):
+        return self.save_item(item, spider=spider)
 
-    def save_item(self, item):
+    def save_item(self, item, spider=None):
         if not item.get("location"):
             # Event.location is required, and there is nothing to geocode
             raise DropItem("Event without location")
+        geocode_city = getattr(spider, "geocode_city", None)
         with transaction.atomic():
             values = item.copy()
             # Coordinates of the location, if the source has them
@@ -198,7 +193,7 @@ class DatabaseExportPipeline:
                         location.save()
                         self.stat("geocoding/backfilled_from_source")
                     else:
-                        location = self.geocode_location(location_description, location)
+                        location = self.geocode_location(location_description, location, city=geocode_city)
                 values["location"] = location
             except Location.DoesNotExist:
                 if lat is not None and lon is not None:
@@ -214,7 +209,7 @@ class DatabaseExportPipeline:
                     )
                     self.stat("geocoding/backfilled_from_source")
                 else:
-                    values["location"] = self.geocode_location(location_description)
+                    values["location"] = self.geocode_location(location_description, city=geocode_city)
 
             if item["organizer"]:
                 values["organizer"], _ = Organizer.objects.get_or_create(name=item["organizer"])
@@ -233,7 +228,7 @@ class DatabaseExportPipeline:
         return item
 
     @staticmethod
-    def normalize_geocode_description(description):
+    def normalize_geocode_description(description, city=None):
         if not description:
             return description
         text = description.replace("\n", ", ")
@@ -244,13 +239,21 @@ class DatabaseExportPipeline:
             key = part.casefold()
             if key not in {p.casefold() for p in deduped}:
                 deduped.append(part)
-        if len(deduped) > 1 and _is_city_part(deduped[-1]) and any(not _is_city_part(part) for part in deduped[:-1]):
-            # Drop a redundant trailing city, keep it only when it is the only part.
-            deduped = deduped[:-1]
-        normalized = ", ".join(deduped)
-        if normalized and not CITY_WORD_RE.search(normalized):
-            normalized = f"{normalized}, Münster"
-        return normalized
+        if city:
+            city_part_re = re.compile(rf"(?:\d{{5}}\s+)?{re.escape(city)}", re.IGNORECASE)
+            city_word_re = re.compile(rf"\b{re.escape(city)}\b", re.IGNORECASE)
+            if (
+                len(deduped) > 1
+                and city_part_re.fullmatch(deduped[-1].strip())
+                and any(not city_part_re.fullmatch(part.strip()) for part in deduped[:-1])
+            ):
+                # Drop a redundant trailing city, keep it only when it is the only part.
+                deduped = deduped[:-1]
+            normalized = ", ".join(deduped)
+            if normalized and not city_word_re.search(normalized):
+                normalized = f"{normalized}, {city}"
+            return normalized
+        return ", ".join(deduped)
 
     def geocode_backoff_remaining(self, location):
         attempts = location.geocode_attempts or 0
@@ -284,7 +287,7 @@ class DatabaseExportPipeline:
         location.save()
         return location
 
-    def geocode_location(self, description, location=None):
+    def geocode_location(self, description, location=None, *, city=None):
         # Locations without coordinates are retried when a later crawl sees
         # them again, unless Nominatim blocked us during this spider.
         if location is None:
@@ -302,7 +305,7 @@ class DatabaseExportPipeline:
             self.stat("geocoding/skipped_stopped")
             return location
 
-        query = self.normalize_geocode_description(description)
+        query = self.normalize_geocode_description(description, city)
         attempts = self.max_transient_retries + 1
         for attempt in range(attempts):
             self.stat("geocoding/attempts")
@@ -359,11 +362,15 @@ class DatabaseExportPipeline:
         return location
 
     async def process_item(self, item, spider=None):
-        return await self._save_item(item)
+        return await self._save_item(item, spider)
 
 
 class EventSpider(scrapy.Spider):
     scrape_run = None
+    # City appended to geocoding queries when the source's location has none.
+    # Concrete spiders (or their base classes) set this; sources covering
+    # several cities leave it None because their locations already name one.
+    geocode_city: str | None = None
 
     @classmethod
     def from_crawler(cls, crawler, *args, **kwargs):
