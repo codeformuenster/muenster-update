@@ -3,6 +3,19 @@
 from django.db import migrations, models
 
 
+def backfill_location_geometry_status(apps, schema_editor):
+    Location = apps.get_model("events", "Location")
+    Location.objects.filter(
+        lat__isnull=False,
+        lon__isnull=False,
+        geometry_source="Nominatim",
+    ).update(geometry_status="resolved")
+    Location.objects.filter(
+        lat__isnull=False,
+        lon__isnull=False,
+    ).exclude(geometry_source="Nominatim").update(geometry_status="source")
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("events", "0005_visible_overridable"),
@@ -42,4 +55,5 @@ class Migration(migrations.Migration):
                 null=True,
             ),
         ),
+        migrations.RunPython(backfill_location_geometry_status, migrations.RunPython.noop),
     ]

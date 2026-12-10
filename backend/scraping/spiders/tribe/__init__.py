@@ -13,6 +13,10 @@ DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 TIME_ZONE = ZoneInfo("Europe/Berlin")
 
 
+def _coord_or_none(value):
+    return None if value in (None, "") else value
+
+
 def uid_timestamp(value: datetime) -> int:
     """Timestamp as in the UIDs of the plugin's ICS export, which interprets
     the local time as UTC."""
@@ -82,8 +86,8 @@ class TribeEventsSpider(EventSpider):
             "end_date": end.date() if end >= start else None,
             "end_time": (None if event["all_day"] or end < start else end.time()),
             "location": self.location(venue),
-            "lat": venue.get("geo_lat"),
-            "lon": venue.get("geo_lng"),
+            "lat": _coord_or_none(venue.get("geo_lat")),
+            "lon": _coord_or_none(venue.get("geo_lng")),
             "organizer": (unescape(organizers[0]["organizer"]) if organizers else None),
         }
 
