@@ -86,6 +86,18 @@ export interface Event {
      * Source of the geometry in lat and lon fields
      */
     geometrySource?: string | null;
+    /**
+     * Status of geocoding attempts for this location
+     */
+    geometryStatus?: "pending" | "resolved" | "not_found" | "failed" | "source";
+    /**
+     * Number of geocoding attempts
+     */
+    geocodeAttempts?: number;
+    /**
+     * When the last geocoding attempt happened
+     */
+    lastGeocodeAttempt?: string | null;
   };
   organizer: {
     id: number;
@@ -129,6 +141,18 @@ export interface Location {
    * Source of the geometry in lat and lon fields
    */
   geometrySource?: string | null;
+  /**
+   * Status of geocoding attempts for this location
+   */
+  geometryStatus?: "pending" | "resolved" | "not_found" | "failed" | "source";
+  /**
+   * Number of geocoding attempts
+   */
+  geocodeAttempts?: number;
+  /**
+   * When the last geocoding attempt happened
+   */
+  lastGeocodeAttempt?: string | null;
 }
 
 export interface Organizer {

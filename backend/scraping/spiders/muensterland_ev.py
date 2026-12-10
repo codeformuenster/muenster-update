@@ -9,6 +9,8 @@ from scraping.spiders import EventSpider
 
 class MuensterlandEvSpider(EventSpider):
     name = "muensterland_ev"
+    # The source covers the whole Münsterland, cities are part of the address.
+    geocode_city = None
 
     defaults = {
         "source": "Münsterland e.V.",

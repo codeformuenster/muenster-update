@@ -47,13 +47,29 @@ estimated the integration effort.
 - **Geocoding** (`DatabaseExportPipeline`): Locations get the coordinates
   from the source if it has both latitude and longitude (Stadt Münster
   calendar, Tribe venues), also existing locations without coordinates.
-  Otherwise Nominatim is asked at most once per second and failed requests
-  are not retried immediately (`URLLibAdapter`,
-  `RateLimiter(max_retries=0)`). Locations without coordinates are saved
-  and geocoded again when a later item has them. Transient errors (e.g.
-  timeouts) only skip the current location; if Nominatim blocks the
-  crawler or reports an exceeded quota, it is not asked again for the rest
-  of the spider. Events without a location are dropped before geocoding.
+  Otherwise Nominatim is asked at most once per second via a shared
+  process-wide rate limiter (while stopped/failed state stays per-pipeline).
+  Transient service errors (e.g. timeouts, 5xx) are retried
+  a few times with jittered exponential backoff before the location is
+  marked failed for the crawl; if Nominatim blocks the crawler or reports an
+  exceeded quota, it is not asked again for the rest of the spider. Query
+  errors (no result) are cached as "not found" for 30 days and failed
+  locations are retried with exponential backoff (15 min up to 24 h),
+  persisted per location in `geometry_status`, `geocode_attempts` and
+  `last_geocode_attempt`.
+  Descriptions are normalized before querying: duplicate parts are removed,
+  postal codes are preserved, and the spider's `geocode_city` is appended
+  when the description has no city or postal code; if a venue-prefixed
+  address is not found, Nominatim is queried once more without the leading
+  venue name. Münster sources set `geocode_city = "Münster"` (on the Tribe and
+  ICS base spiders plus `k3` and `stadt_muenster_kalender`); sources
+  covering several cities set `geocode_city = None` (e.g. `muensterland`,
+  `muensterland_ev`) because their locations already include the city.
+  Scrapy stats
+  `geocoding/attempts`, `geocoding/success`, `geocoding/service_errors`,
+  `geocoding/not_found`, `geocoding/stopped`, `geocoding/skipped_stopped`,
+  `geocoding/skipped_backoff` and `geocoding/backfilled_from_source` show
+  what happened. Events without a location are dropped before geocoding.
 - **`visible`**: `stadt_muenster_kalender`, `ekvw_ms` and `hotjazzclub` set
   it to false for cancelled or moved events, but never back to true, so
   events hidden in the admin stay hidden. An event that is no longer
