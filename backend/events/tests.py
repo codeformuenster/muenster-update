@@ -2,13 +2,14 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
+from django import forms
 from django.conf import settings
 from django.db import DatabaseError
 from django.http import Http404
 from django.middleware.csrf import CsrfViewMiddleware
 from django.test import RequestFactory, SimpleTestCase
 from django_filters import FilterSet, filters
-from django_filters import rest_framework as django_filters
+from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import exceptions
 from rest_framework.test import APIRequestFactory
 
@@ -139,6 +140,49 @@ class OpenAPISchemaTests(SimpleTestCase):
         self.assertEqual(CamelizingAutoSchema.filter_schema(number_filter), {"type": "integer"})
         self.assertEqual(CamelizingAutoSchema.filter_schema(decimal_filter_cls()), {"type": "number"})
 
+    def test_number_filter_subclasses_with_decimal_fields_map_to_number(self):
+        class PriceFilter(filters.NumberFilter):
+            field_class = forms.DecimalField
+
+        class RatingFilter(filters.NumberFilter):
+            field_class = forms.FloatField
+
+        class IdFilter(filters.NumberFilter):
+            field_class = forms.IntegerField
+
+        self.assertEqual(CamelizingAutoSchema.filter_schema(PriceFilter()), {"type": "number"})
+        self.assertEqual(CamelizingAutoSchema.filter_schema(RatingFilter()), {"type": "number"})
+        self.assertEqual(CamelizingAutoSchema.filter_schema(IdFilter()), {"type": "integer"})
+
+    def test_decimal_filter_subclasses_map_to_number(self):
+        class DecimalFilter(filters.NumberFilter):
+            pass
+
+        class SpecialDecimalFilter(DecimalFilter):
+            pass
+
+        self.assertEqual(CamelizingAutoSchema.filter_schema(SpecialDecimalFilter()), {"type": "number"})
+
+    def test_decimal_filter_parameters_are_number(self):
+        class PriceFilter(filters.NumberFilter):
+            field_class = forms.DecimalField
+
+        class CustomFilterSet(FilterSet):
+            min_price = PriceFilter()
+
+        class DummyView:
+            filter_backends = [DjangoFilterBackend]
+
+            def get_queryset(self):
+                return None
+
+        schema = CamelizingAutoSchema()
+        schema.view = DummyView()
+        with patch.object(DjangoFilterBackend, "get_filterset_class", return_value=CustomFilterSet):
+            parameters = {p["name"]: p for p in schema.get_filter_parameters("/dummy", "GET")}
+
+        self.assertEqual(parameters["min_price"]["schema"], {"type": "number"})
+
     def test_filter_parameter_missing_required_defaults_to_false(self):
         class FilterWithoutRequired(filters.NumberFilter):
             def __init__(self, *args, **kwargs):
@@ -149,14 +193,14 @@ class OpenAPISchemaTests(SimpleTestCase):
             min_score = FilterWithoutRequired()
 
         class DummyView:
-            filter_backends = [django_filters.DjangoFilterBackend]
+            filter_backends = [DjangoFilterBackend]
 
             def get_queryset(self):
                 return None
 
         schema = CamelizingAutoSchema()
         schema.view = DummyView()
-        with patch.object(django_filters.DjangoFilterBackend, "get_filterset_class", return_value=CustomFilterSet):
+        with patch.object(DjangoFilterBackend, "get_filterset_class", return_value=CustomFilterSet):
             parameters = {p["name"]: p for p in schema.get_filter_parameters("/dummy", "GET")}
 
         self.assertFalse(parameters["min_score"]["required"])
