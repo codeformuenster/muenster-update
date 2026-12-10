@@ -1,5 +1,27 @@
+from django import forms
 from django_filters import filters
 from rest_framework.schemas.openapi import AutoSchema
+
+
+def _is_decimal_filter(filter_):
+    """Return whether ``filter_`` should be exposed as a decimal number.
+
+    django-filter does not ship a ``DecimalFilter``, so a project may define one
+    (or a future release may add it). Such a filter is detected through
+    ``filters.DecimalFilter``, through a ``DecimalFilter`` base class, or
+    through a ``NumberFilter`` subclass that overrides its ``field_class`` with
+    a decimal or float field. Plain ``NumberFilter`` instances stay integers
+    because the existing filters describe integer IDs.
+    """
+    decimal_filter = getattr(filters, "DecimalFilter", None)
+    if decimal_filter is not None and isinstance(filter_, decimal_filter):
+        return True
+    if any(base.__name__ == "DecimalFilter" for base in type(filter_).__mro__):
+        return True
+    if not isinstance(filter_, filters.NumberFilter) or type(filter_) is filters.NumberFilter:
+        return False
+    field_class = type(filter_).__dict__.get("field_class")
+    return isinstance(field_class, type) and issubclass(field_class, (forms.DecimalField, forms.FloatField))
 
 
 class CamelizingAutoSchema(AutoSchema):
@@ -8,7 +30,9 @@ class CamelizingAutoSchema(AutoSchema):
     @staticmethod
     def filter_schema(filter_):
         schema: dict[str, object]
-        if isinstance(filter_, filters.NumberFilter):
+        if _is_decimal_filter(filter_):
+            schema = {"type": "number"}
+        elif isinstance(filter_, filters.NumberFilter):
             schema = {"type": "integer"}
         elif isinstance(filter_, filters.DateFilter):
             schema = {"type": "string", "format": "date"}
@@ -45,7 +69,7 @@ class CamelizingAutoSchema(AutoSchema):
                 parameters.append(
                     {
                         "name": name,
-                        "required": filter_.extra["required"],
+                        "required": filter_.extra.get("required", False),
                         "in": "query",
                         "description": filter_.label or name,
                         "schema": self.filter_schema(filter_),
