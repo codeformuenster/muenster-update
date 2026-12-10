@@ -81,6 +81,7 @@ def join(separator: str, *parts: str | None) -> str:
 
 class StadtMuensterKalenderSpider(EventSpider):
     name = "stadt_muenster_kalender"
+    geocode_city = "Münster"
 
     defaults = {
         "source": "Stadt Münster",

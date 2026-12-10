@@ -7,6 +7,7 @@ from scraping.spiders import EventSpider
 
 class K3Spider(EventSpider):
     name = "k3"
+    geocode_city = "Münster"
 
     defaults = {
         "source": "k3",

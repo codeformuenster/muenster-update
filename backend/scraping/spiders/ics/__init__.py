@@ -42,6 +42,7 @@ def to_local_time(value: date) -> date:
 
 class ICalendarSpider(EventSpider):
     ics_url: str
+    geocode_city = "Münster"
     # Location for events without a LOCATION, e.g. the venue of a club
     default_location: str | None = None
     # Convert times with a time zone to Europe/Berlin, for feeds with real
