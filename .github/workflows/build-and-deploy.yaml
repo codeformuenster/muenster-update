@@ -38,7 +38,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.14'
+          version: '0.13.15'
           # Avoid cache reads in tag-release builds; keep caching for CI and main.
           # zizmor cannot evaluate setup-uv v10's enable-cache control expression,
           # so suppress its low-confidence cache-poisoning heuristic.
